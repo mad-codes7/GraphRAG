@@ -1,10 +1,14 @@
-import traceback
+"""Dynamic GraphRAG — Query & Streaming Answer Routes."""
+
+from __future__ import annotations
+
 import asyncio
 import json
+import traceback
 from threading import Event
-from fastapi.responses import StreamingResponse
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 
 from backend.api.routes.retrieval import get_hybrid_retriever
 from backend.config import Settings, get_settings
@@ -18,6 +22,7 @@ router = APIRouter(prefix="/query", tags=["Query"])
 
 
 def get_llm_client(settings: Settings = Depends(get_settings)) -> LLMClient:
+    """Create a configured LLMClient dependency for query answering."""
     return LLMClient(
         provider=settings.llm_provider,
         model=settings.llm_model,
@@ -32,60 +37,68 @@ def get_query_service(
     retriever: HybridRetriever = Depends(get_hybrid_retriever),
     llm_client: LLMClient = Depends(get_llm_client),
 ) -> QueryService:
+    """Provide a QueryService wired with the shared runtime answer cache."""
     from backend.runtime import answer_cache
+
     return QueryService(settings, retriever, llm_client, cache=answer_cache)
 
 
 @router.post("/answer", response_model=AnswerResponse)
 def answer_query(
-    query: RetrievalQuery, service: QueryService = Depends(get_query_service)
+    query: RetrievalQuery,
+    service: QueryService = Depends(get_query_service),
 ) -> AnswerResponse:
-    """Answers a question using explainable GraphRAG and returns structured evidence."""
+    """Run grounded GraphRAG answering and return validated evidence."""
     try:
         return service.answer(query)
-    except ValueError as e:
-        # Pydantic or validation errors
-        raise HTTPException(status_code=422, detail=str(e))
-    except Exception as e:
-        # Internal processing or LLM failure
-        import traceback
-        traceback_str = traceback.format_exc()
-        print(traceback_str)
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Internal server error: {exc}")
 
 
 @router.post("/answer/stream")
-async def stream_answer(query: RetrievalQuery, service: QueryService = Depends(get_query_service)):
-    """Stream progress immediately, then the complete, citation-validated answer."""
-    async def events():
-        queue = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-        stopped = Event()
+async def stream_answer(
+    query: RetrievalQuery,
+    service: QueryService = Depends(get_query_service),
+):
+    """Stream stage progress events over SSE followed by the validated answer."""
 
-        def emit(kind, payload):
-            if not stopped.is_set():
-                loop.call_soon_threadsafe(queue.put_nowait, (kind, payload))
+    async def event_stream():
+        event_queue: asyncio.Queue = asyncio.Queue()
+        event_loop = asyncio.get_running_loop()
+        cancel_flag = Event()
 
-        def work():
+        def push_event(event_name: str, data: dict) -> None:
+            if not cancel_flag.is_set():
+                event_loop.call_soon_threadsafe(event_queue.put_nowait, (event_name, data))
+
+        def execute_query() -> None:
             try:
-                result = service.answer(query, on_progress=lambda stage: emit("progress", {"stage": stage}))
-                emit("answer", result.model_dump(mode="json"))
+                answer_result = service.answer(
+                    query,
+                    on_progress=lambda stage: push_event("progress", {"stage": stage}),
+                )
+                push_event("answer", answer_result.model_dump(mode="json"))
             except Exception as exc:
-                emit("error", {"detail": str(exc)})
+                push_event("error", {"detail": str(exc)})
 
-        task = asyncio.create_task(asyncio.to_thread(work))
+        worker_task = asyncio.create_task(asyncio.to_thread(execute_query))
         try:
             yield 'event: progress\ndata: {"stage":"starting"}\n\n'
             while True:
                 try:
-                    kind, payload = await asyncio.wait_for(queue.get(), timeout=15)
+                    event_name, data = await asyncio.wait_for(event_queue.get(), timeout=15)
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
                     continue
-                yield f"event: {kind}\ndata: {json.dumps(payload)}\n\n"
-                if kind in {"answer", "error"}:
+                yield f"event: {event_name}\ndata: {json.dumps(data)}\n\n"
+                if event_name in {"answer", "error"}:
                     break
         finally:
-            stopped.set()
-            task.cancel()
-    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+            cancel_flag.set()
+            worker_task.cancel()
+
+    sse_headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers=sse_headers)

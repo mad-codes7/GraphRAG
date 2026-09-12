@@ -1,24 +1,9 @@
 """
-Dynamic GraphRAG — Hybrid Ingestor
+Dynamic GraphRAG — Hybrid Storage Ingestor
 
-Ties the Phase 1 extraction pipeline to the Phase 2 storage layer,
-persisting the *same* chunk into both back-ends and preserving the
-shared identifiers that let them be joined later:
-
-    Document
-       │  (Phase 1: chunk → extract entities + triplets)
-       ▼
-    ┌──────────────┐        ┌──────────────┐
-    │    Neo4j     │        │   ChromaDB   │
-    │  entities +  │◄──────►│  chunk text  │
-    │ relationships│  chunk_id / doc_id /  │
-    └──────────────┘  entity ids           │
-                             └──────────────┘
-
-The graph stores relationships stamped with ``source_chunk_id`` /
-``source_doc_id``; the vector store stores each chunk stamped with the
-ids of the entities extracted from it. Neither system is standalone —
-they are joinable through ``document_id``, ``chunk_id`` and entity ids.
+Coordinates extraction with dual persistence across Neo4j (entities and
+relationships) and ChromaDB (chunk text and entity tags), linked by shared
+``document_id``, ``chunk_id``, and entity identifiers.
 """
 
 from __future__ import annotations
@@ -27,6 +12,7 @@ from typing import Any
 
 from backend.ingestion.pipeline import ExtractionPipeline
 from backend.models.document import Document, DocumentChunk
+from backend.models.triplet import ExtractionResult
 from backend.storage.graph_repository import GraphRepository
 from backend.storage.vector_store import ChromaVectorStore
 from backend.utils.logging import get_logger
@@ -35,7 +21,7 @@ logger = get_logger(__name__)
 
 
 class HybridIngestor:
-    """Persist extracted knowledge into Neo4j *and* ChromaDB together."""
+    """Stores extracted graph and vector representations for documents and chunks."""
 
     def __init__(
         self,
@@ -47,66 +33,59 @@ class HybridIngestor:
         self.graph = graph
         self.vectors = vectors
 
-    def ingest_document(self, document: Document) -> dict[str, Any]:
-        """Chunk, extract, and store one document across both back-ends.
-
-        Returns a summary dict with counts of chunks / entities /
-        triplets stored.
-        """
-        chunks = self.pipeline.chunker.chunk_document(document)
-        logger.info("Hybrid ingest '%s': %d chunk(s)", document.filename, len(chunks))
-
-        total_entities = 0
-        total_triplets = 0
-
-        for chunk in chunks:
-            result = self.pipeline.process_chunk(chunk)
-
-            # 1) Graph: entities + relationships (idempotent MERGE).
-            self.graph.upsert_entities(result.entities)
-            self.graph.upsert_triplets(result.triplets)
-
-            # 2) Vector store: the chunk text, tagged with the entities
-            #    that were extracted from it (shared identifiers).
-            self.vectors.add_chunk(
-                chunk,
-                source=document.filename,
-                entity_ids=[e.id for e in result.entities],
-                entity_names=[e.name for e in result.entities],
-            )
-
-            total_entities += result.entity_count
-            total_triplets += result.triplet_count
-
-        summary = {
-            "document_id": document.id,
-            "filename": document.filename,
-            "chunks": len(chunks),
-            "entities": total_entities,
-            "triplets": total_triplets,
-        }
-        logger.info("Hybrid ingest complete: %s", summary)
-        return summary
-
-    def ingest_text(self, text: str, *, filename: str = "inline.txt") -> dict[str, Any]:
-        """Convenience wrapper: build a Document from raw text and ingest it."""
-        doc = Document(filename=filename, content=text)
-        return self.ingest_document(doc)
-
-    def ingest_chunk(self, chunk: DocumentChunk, *, source: str = "") -> dict[str, Any]:
-        """Extract from and store a single pre-built chunk."""
-        result = self.pipeline.process_chunk(chunk)
-        self.graph.upsert_entities(result.entities)
-        self.graph.upsert_triplets(result.triplets)
+    def _store_chunk_extraction(
+        self,
+        chunk: DocumentChunk,
+        extraction: ExtractionResult,
+        *,
+        source_name: str,
+    ) -> None:
+        """Write one chunk's extracted graph items and vector entry to both backends."""
+        self.graph.upsert_entities(extraction.entities)
+        self.graph.upsert_triplets(extraction.triplets)
         self.vectors.add_chunk(
             chunk,
-            source=source,
-            entity_ids=[e.id for e in result.entities],
-            entity_names=[e.name for e in result.entities],
+            source=source_name,
+            entity_ids=[entity.id for entity in extraction.entities],
+            entity_names=[entity.name for entity in extraction.entities],
         )
+
+    def ingest_document(self, document: Document) -> dict[str, Any]:
+        """Chunk, extract, and persist a full Document into Neo4j and ChromaDB."""
+        doc_chunks = self.pipeline.chunker.chunk_document(document)
+        logger.info("Hybrid ingest started for '%s' (%d chunks)", document.filename, len(doc_chunks))
+
+        entity_total = 0
+        triplet_total = 0
+
+        for doc_chunk in doc_chunks:
+            extraction = self.pipeline.process_chunk(doc_chunk)
+            self._store_chunk_extraction(doc_chunk, extraction, source_name=document.filename)
+            entity_total += extraction.entity_count
+            triplet_total += extraction.triplet_count
+
+        ingest_summary = {
+            "document_id": document.id,
+            "filename": document.filename,
+            "chunks": len(doc_chunks),
+            "entities": entity_total,
+            "triplets": triplet_total,
+        }
+        logger.info("Hybrid ingest finished: %s", ingest_summary)
+        return ingest_summary
+
+    def ingest_text(self, text: str, *, filename: str = "inline.txt") -> dict[str, Any]:
+        """Create a Document from plain text and run hybrid ingestion."""
+        inline_doc = Document(filename=filename, content=text)
+        return self.ingest_document(inline_doc)
+
+    def ingest_chunk(self, chunk: DocumentChunk, *, source: str = "") -> dict[str, Any]:
+        """Extract knowledge from a single chunk and persist it to both stores."""
+        extraction = self.pipeline.process_chunk(chunk)
+        self._store_chunk_extraction(chunk, extraction, source_name=source)
         return {
             "chunk_id": chunk.id,
             "document_id": chunk.doc_id,
-            "entities": result.entity_count,
-            "triplets": result.triplet_count,
+            "entities": extraction.entity_count,
+            "triplets": extraction.triplet_count,
         }
