@@ -56,12 +56,14 @@ class LLMClient:
 
     # ── Public API ───────────────────────────────────────────
 
-    def generate(self, prompt: str, system_prompt: str = "") -> str:
+    def generate(self, prompt: str, system_prompt: str = "", json_mode: bool = False) -> str:
         """Send a prompt to the LLM and return the text response."""
         if self.provider == "gemini":
-            return self._call_gemini(prompt, system_prompt)
+            return self._call_gemini(prompt, system_prompt, json_mode)
         elif self.provider == "openai":
-            return self._call_openai(prompt, system_prompt)
+            return self._call_openai(prompt, system_prompt, json_mode)
+        elif self.provider == "groq":
+            return self._call_groq(prompt, system_prompt, json_mode)
         else:
             raise ValueError(f"Unsupported LLM provider: {self.provider}")
 
@@ -80,21 +82,21 @@ class LLMClient:
                 "claims": [
                     {
                         "text": "Albert Einstein worked at the University of Zurich.",
-                        "evidence_ids": ["S1", "P1"]
+                        "evidence_ids": []
                     },
                     {
                         "text": "The University of Zurich is located in Zurich.",
-                        "evidence_ids": ["S2", "P2"]
+                        "evidence_ids": []
                     }
                 ]
             }
 
-        raw = self.generate(prompt, system_prompt)
+        raw = self.generate(prompt, system_prompt, json_mode=True)
         return self._parse_json(raw)
 
     # ── Provider implementations ─────────────────────────────
 
-    def _call_gemini(self, prompt: str, system_prompt: str) -> str:
+    def _call_gemini(self, prompt: str, system_prompt: str, json_mode: bool = False) -> str:
         try:
             import google.generativeai as genai  # type: ignore[import-untyped]
         except ImportError as exc:
@@ -104,20 +106,25 @@ class LLMClient:
             ) from exc
 
         genai.configure(api_key=self.api_key)
+        
+        generation_config_kwargs = {
+            "temperature": self.temperature,
+            "max_output_tokens": self.max_tokens,
+        }
+        if json_mode:
+            generation_config_kwargs["response_mime_type"] = "application/json"
+
         model = genai.GenerativeModel(
             model_name=self.model,
             system_instruction=system_prompt or None,
-            generation_config=genai.types.GenerationConfig(
-                temperature=self.temperature,
-                max_output_tokens=self.max_tokens,
-            ),
+            generation_config=genai.types.GenerationConfig(**generation_config_kwargs),
         )
         response = model.generate_content(prompt)
         text = response.text
         logger.debug("Gemini response length: %d chars", len(text))
         return text
 
-    def _call_openai(self, prompt: str, system_prompt: str) -> str:
+    def _call_openai(self, prompt: str, system_prompt: str, json_mode: bool = False) -> str:
         try:
             from openai import OpenAI  # type: ignore[import-untyped]
         except ImportError as exc:
@@ -132,15 +139,74 @@ class LLMClient:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
+        kwargs = {}
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+
         response = client.chat.completions.create(
             model=self.model,
             messages=messages,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            **kwargs,
         )
         text = response.choices[0].message.content or ""
         logger.debug("OpenAI response length: %d chars", len(text))
         return text
+
+    def _call_groq(self, prompt: str, system_prompt: str, json_mode: bool = False) -> str:
+        import httpx
+        
+        messages: list[dict[str, str]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+
+        try:
+            response = httpx.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=60.0
+            )
+            response.raise_for_status()
+            data = response.json()
+            text = data["choices"][0]["message"]["content"] or ""
+            logger.debug("Groq response length: %d chars", len(text))
+            return text
+        except httpx.HTTPError as exc:
+            error_details = ""
+            if hasattr(exc, "response") and exc.response is not None:
+                error_details = exc.response.text
+            
+            # If model not found, try to fetch the available models for this API key
+            available_models = ""
+            try:
+                models_resp = httpx.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=10.0)
+                if models_resp.status_code == 200:
+                    models_data = models_resp.json()
+                    model_ids = [m["id"] for m in models_data.get("data", [])]
+                    available_models = f" | Available Models for your key: {', '.join(model_ids)}"
+            except Exception:
+                pass
+
+            logger.error("Groq API request failed: %s - %s", exc, error_details)
+            raise RuntimeError(f"Groq API request failed: {exc} | Details: {error_details}{available_models}")
 
     # ── Helpers ──────────────────────────────────────────────
 

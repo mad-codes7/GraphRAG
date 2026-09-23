@@ -43,5 +43,7 @@ def answer_query(
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         # Internal processing or LLM failure
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail="Internal server error during generation.")
+        import traceback
+        traceback_str = traceback.format_exc()
+        print(traceback_str)
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")

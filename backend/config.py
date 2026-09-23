@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     )
 
     # ── LLM ──────────────────────────────────────────────────
-    llm_provider: Literal["gemini", "openai"] = "gemini"
+    llm_provider: Literal["gemini", "openai", "groq"] = "gemini"
     llm_model: str = "gemini-3.7-flash"
     llm_api_key: str = ""
     llm_temperature: float = Field(default=0.1, ge=0.0, le=2.0)
