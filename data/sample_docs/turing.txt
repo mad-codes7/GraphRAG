@@ -1,0 +1,11 @@
+Alan Turing (1912–1954) was a British mathematician, logician, and computer scientist. He is widely considered the father of theoretical computer science and artificial intelligence. Turing was born in Maida Vale, London, United Kingdom.
+
+Turing studied mathematics at King's College, Cambridge, where he graduated in 1934. He then pursued his PhD at Princeton University in the United States, completing it in 1938 under the supervision of Alonzo Church.
+
+During World War II, Turing worked at Bletchley Park, the British code-breaking centre. He played a crucial role in breaking the German Enigma cipher, which significantly contributed to the Allied victory. At Bletchley Park, he developed the Bombe, an electromechanical device used to decipher Enigma messages.
+
+After the war, Turing worked at the National Physical Laboratory (NPL) in London, where he designed the Automatic Computing Engine (ACE), one of the earliest designs for a stored-program computer.
+
+Turing later joined the University of Manchester, where he worked on the Manchester Mark 1 computer. The University of Manchester is located in Manchester, England. He contributed to the development of the Manchester computers and explored the concept of artificial intelligence.
+
+In 1950, Turing published his famous paper "Computing Machinery and Intelligence," in which he proposed the Turing Test as a measure of machine intelligence. This work laid the foundation for the field of artificial intelligence.

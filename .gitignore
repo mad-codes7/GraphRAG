@@ -1,0 +1,87 @@
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+*.whl
+
+# === Virtual Environment ===
+venv/
+.venv/
+env/
+ENV/
+
+# === Environment Variables ===
+.env
+.env.local
+.env.production
+
+# === IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# === OS ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Testing ===
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# === ChromaDB local persistence ===
+chroma_data/
+
+# === Neo4j local data ===
+neo4j_data/
+
+# === Logs ===
+logs/
+*.log
+
+# === Docker ===
+docker/neo4j_data/
+
+# === Misc ===
+*.bak
+*.tmp
+
+# === Frontend / Node ===
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+frontend/dist/
+frontend/build/
+.eslintcache
+frontend/.env*
+
+# === Type Checking / Linting ===
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# === Jupyter Notebooks ===
+.ipynb_checkpoints/
+
+# === Root Scratch / Test Scripts ===
+/dump_test.py
+/inspect_chroma.py
+/inspect_neo4j.py
+/output.json
+/test_answer.py
+/test_concept_extractor.py
+/test_extractor.py
+/test_retriever.py
+/test_rulebook_extractor.py

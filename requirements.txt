@@ -1,0 +1,44 @@
+# ============================================================
+# Dynamic GraphRAG — Dependencies
+# ============================================================
+
+# --- Core Framework ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+pydantic-settings>=2.3.0
+
+# --- Environment ---
+python-dotenv>=1.0.0
+
+# --- File Upload ---
+python-multipart>=0.0.9
+
+# --- HTTP Client (for LLM API calls) ---
+httpx>=0.27.0
+
+# --- Testing ---
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+pytest-cov>=5.0.0
+httpx>=0.27.0
+
+# ============================================================
+# Phase 1 dependencies:
+# ============================================================
+google-generativeai>=0.8.0     # Gemini LLM (entity/relation extraction)
+# PyPDF2>=3.0.0              # PDF parsing (optional)
+# python-docx>=1.1.0         # DOCX parsing (optional)
+# openai>=1.40.0             # OpenAI LLM (alternative provider)
+
+# ============================================================
+# Phase 2 dependencies:
+# ============================================================
+neo4j>=5.20.0               # Neo4j Python driver (knowledge graph)
+chromadb>=0.5.0             # ChromaDB vector store (embeddings)
+
+# ============================================================
+# Phase 4+ dependencies (install when needed):
+# ============================================================
+# streamlit>=1.38.0          # Frontend
+# pyvis>=0.3.2               # Graph visualization

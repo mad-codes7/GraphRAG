@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"import neo4j; print\\('neo4j', neo4j.__version__\\)\")",
+      "Bash(python -c \"import chromadb; print\\('chromadb', chromadb.__version__\\)\")",
+      "Bash(pip install *)",
+      "Bash(python -c \"import neo4j, chromadb; print\\('neo4j', neo4j.__version__\\); print\\('chromadb', chromadb.__version__\\)\")",
+      "Bash(python -c ' *)"
+    ]
+  }
+}

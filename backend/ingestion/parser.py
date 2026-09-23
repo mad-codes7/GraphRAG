@@ -1,0 +1,119 @@
+"""
+Dynamic GraphRAG — Document Parser
+
+Reads raw files (TXT, MD, PDF) and returns Document models.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from backend.models.document import Document
+from backend.utils.logging import get_logger
+from backend.utils.text import clean_text
+
+logger = get_logger(__name__)
+
+# File types supported out of the box
+SUPPORTED_EXTENSIONS = {".txt", ".md", ".pdf"}
+
+
+class FileParser:
+    """Parse files into Document models.
+
+    Supports TXT, MD natively. PDF requires PyPDF2 (optional dependency).
+    """
+
+    def parse(self, file_path: str | Path) -> Document:
+        """Read a file and return a Document with cleaned text content."""
+        path = Path(file_path).resolve()
+
+        if not path.exists():
+            raise FileNotFoundError(f"File not found: {path}")
+        if not path.is_file():
+            raise ValueError(f"Not a file: {path}")
+
+        ext = path.suffix.lower()
+        if ext not in SUPPORTED_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported file type '{ext}'. "
+                f"Supported: {', '.join(sorted(SUPPORTED_EXTENSIONS))}"
+            )
+
+        logger.info("Parsing file: %s (type=%s)", path.name, ext)
+
+        if ext == ".pdf":
+            raw_text, page_breaks = self._parse_pdf(path)
+        else:
+            # TXT and MD are both plain-text
+            raw_text, page_breaks = self._parse_text(path)
+
+        content = clean_text(raw_text)
+
+        doc = Document(
+            filename=path.name,
+            file_type=ext.lstrip("."),
+            content=content,
+            metadata={
+                "source_path": str(path), 
+                "original_size_bytes": path.stat().st_size,
+                "page_breaks": page_breaks
+            },
+        )
+        logger.info(
+            "Parsed document %s: %d characters, %d pages",
+            doc.filename,
+            doc.char_count,
+            len(page_breaks)
+        )
+        return doc
+
+    def parse_directory(self, dir_path: str | Path) -> list[Document]:
+        """Parse all supported files in a directory (non-recursive)."""
+        dirp = Path(dir_path).resolve()
+        if not dirp.is_dir():
+            raise NotADirectoryError(f"Not a directory: {dirp}")
+
+        docs: list[Document] = []
+        for fpath in sorted(dirp.iterdir()):
+            if fpath.is_file() and fpath.suffix.lower() in SUPPORTED_EXTENSIONS:
+                try:
+                    docs.append(self.parse(fpath))
+                except Exception as exc:
+                    logger.warning("Skipping %s: %s", fpath.name, exc)
+        logger.info("Parsed %d documents from %s", len(docs), dirp)
+        return docs
+
+    # ── Private helpers ──────────────────────────────────────
+
+    @staticmethod
+    def _parse_text(path: Path) -> tuple[str, list[int]]:
+        """Read a plain-text or Markdown file."""
+        return path.read_text(encoding="utf-8", errors="replace"), [0]
+
+    @staticmethod
+    def _parse_pdf(path: Path) -> tuple[str, list[int]]:
+        """Extract text from a PDF using PyPDF2, returning text and page start offsets."""
+        try:
+            from PyPDF2 import PdfReader  # type: ignore[import-untyped]
+        except ImportError as exc:
+            raise ImportError(
+                "PyPDF2 is required for PDF parsing. "
+                "Install it with: pip install PyPDF2"
+            ) from exc
+
+        reader = PdfReader(str(path))
+        pages: list[str] = []
+        page_breaks: list[int] = []
+        
+        current_offset = 0
+        for page in reader.pages:
+            text = page.extract_text()
+            if text:
+                # Basic normalization of obvious artifacts
+                text = text.replace("\x00", "")
+                pages.append(text)
+                page_breaks.append(current_offset)
+                current_offset += len(text) + 2  # +2 for \n\n
+                
+        return "\n\n".join(pages), page_breaks
