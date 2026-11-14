@@ -4,10 +4,9 @@ Dynamic GraphRAG — Entity Extractor
 Abstract base class and LLM-based implementation for extracting
 named entities from text.
 """
-
 from __future__ import annotations
 
-import abc
+from abc import ABC, abstractmethod
 from typing import Any
 
 from backend.models.triplet import Entity
@@ -16,88 +15,104 @@ from backend.utils.llm_client import LLMClient
 
 logger = get_logger(__name__)
 
-# ── Extraction prompt ────────────────────────────────────────
 
 _ENTITY_SYSTEM_PROMPT = (
-    "You are a precise Entity Extraction system. "
-    "Extract all notable entities, concepts, subjects, and actors from the given text. "
-    "Return ONLY valid JSON, no explanations."
+    "You are an entity extraction system. "
+    "Identify important entities and concepts from the given text. "
+    "Return only valid JSON without explanations."
 )
 
-_ENTITY_USER_PROMPT = """\
-Extract all entities, concepts, subjects, and actors from the following text.
 
-For each entity provide:
-- "name": the canonical full name
-- "type": one of: PERSON, ORGANIZATION, LOCATION, EVENT, CONCEPT, TECHNOLOGY, DATE, WORK, OTHER
-- "description": a one-sentence description based on the context
+_ENTITY_USER_PROMPT = """
+Extract all important entities, concepts, subjects and actors
+from the given text.
 
-Return a JSON array of objects. If no entities are found, return [].
+Each entity must contain:
+- name: Full canonical name of the entity
+- type: Category of the entity
+- description: Short description based on the text
+
+Supported entity types:
+PERSON, ORGANIZATION, LOCATION, EVENT, CONCEPT,
+TECHNOLOGY, DATE, WORK, OTHER.
+
+Return a JSON array.
+If no entities are found, return an empty array [].
 
 Text:
-\"\"\"
 {text}
-\"\"\"
 """
 
 
-# ── Abstract Base ────────────────────────────────────────────
+class BaseEntityExtractor(ABC):
 
-
-class BaseEntityExtractor(abc.ABC):
-    """Abstract interface for entity extraction.
-
-    Subclass this to plug in different extraction providers
-    (LLM-based, GLiNER, spaCy, etc.).
-    """
-
-    @abc.abstractmethod
+    @abstractmethod
     def extract(self, text: str) -> list[Entity]:
-        """Extract entities from *text* and return Entity models."""
-        ...
-
-
-# ── LLM Implementation ──────────────────────────────────────
+        pass
 
 
 class LLMEntityExtractor(BaseEntityExtractor):
-    """Extract entities using a configured LLM provider."""
 
     def __init__(self, llm_client: LLMClient) -> None:
         self.llm = llm_client
 
     def extract(self, text: str) -> list[Entity]:
-        """Call the LLM to extract entities, validate with Pydantic."""
+
         if not text.strip():
             return []
 
+        # Prepare extraction prompt
         prompt = _ENTITY_USER_PROMPT.format(text=text)
 
+        # Extract entities using LLM
         try:
-            raw_entities: list[dict[str, Any]] = self.llm.generate_json(
-                prompt=prompt,
-                system_prompt=_ENTITY_SYSTEM_PROMPT,
+            raw_entities: list[dict[str, Any]] = (
+                self.llm.generate_json(
+                    prompt=prompt,
+                    system_prompt=_ENTITY_SYSTEM_PROMPT
+                )
             )
+
         except Exception as exc:
             logger.error("Entity extraction failed: %s", exc)
             return []
 
+        # Validate response format
         if not isinstance(raw_entities, list):
-            logger.warning("LLM returned non-list for entities: %s", type(raw_entities))
+            logger.warning("Invalid entity extraction response")
             return []
 
         entities: list[Entity] = []
-        for raw in raw_entities:
-            try:
-                entity = Entity(
-                    name=raw.get("name", "").strip(),
-                    type=raw.get("type", "UNKNOWN"),
-                    description=raw.get("description", ""),
-                    mentions=[raw.get("name", "").strip()],
-                )
-                entities.append(entity)
-            except Exception as exc:
-                logger.warning("Skipping invalid entity %s: %s", raw, exc)
 
-        logger.info("Extracted %d entities from text (%d chars)", len(entities), len(text))
+        # Process extracted entities
+        for raw in raw_entities:
+
+            try:
+                name = raw.get("name", "").strip()
+                entity_type = raw.get("type", "UNKNOWN")
+                description = raw.get("description", "")
+
+                # Create validated entity
+                entity = Entity(
+                    name=name,
+                    type=entity_type,
+                    description=description,
+                    mentions=[name]
+                )
+
+                entities.append(entity)
+
+            except Exception as exc:
+                logger.warning(
+                    "Invalid entity %s: %s",
+                    raw,
+                    exc
+                )
+
+        logger.info(
+            "Extracted %d entities from %d characters",
+            len(entities),
+            len(text)
+        )
+
         return entities
