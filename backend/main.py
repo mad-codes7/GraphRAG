@@ -40,7 +40,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.app_host,
         settings.app_port,
     )
+    from backend.api.routes.documents import resume_pending_ingestions
+    resume_pending_ingestions(settings)
     yield
+    from backend.runtime import close_shared_clients
+    close_shared_clients()
     logger.info("Dynamic GraphRAG shutting down")
 
 

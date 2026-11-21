@@ -6,6 +6,8 @@ Reads raw files (TXT, MD, PDF) and returns Document models.
 
 from __future__ import annotations
 
+import html
+import re
 from pathlib import Path
 
 from backend.models.document import Document
@@ -15,12 +17,26 @@ from backend.utils.text import clean_text
 
 logger = get_logger(__name__)
 
+<<<<<<< HEAD
 # Supported file extensions
 SUPPORTED_EXTENSIONS = {
     ".txt",
     ".md",
     ".pdf",
 }
+=======
+# File types supported out of the box
+SUPPORTED_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
+
+
+def html_to_text(raw_html: str) -> str:
+    """Strip HTML scripts, styles, and tags into clean readable text."""
+    text = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html)
+    text = re.sub(r"(?i)<(br|p|div|li|h[1-6]|tr)[^>]*>", "\n", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return clean_text(text)
+>>>>>>> 64f1978924fa65699466cd818bae08dc2b072d1c
 
 
 class FileParser:
@@ -58,6 +74,8 @@ class FileParser:
 
         if ext == ".pdf":
             raw_text, page_breaks = self._parse_pdf(path)
+        elif ext == ".docx":
+            raw_text, page_breaks = self._parse_docx(path)
         else:
             # Handle TXT and MD as plain-text files
             raw_text, page_breaks = self._parse_text(path)
@@ -161,8 +179,29 @@ class FileParser:
 
                 pages.append(text)
                 page_breaks.append(current_offset)
+<<<<<<< HEAD
 
                 # Account for the two newline characters
                 current_offset += len(text) + 2
 
         return "\n\n".join(pages), page_breaks
+=======
+                current_offset += len(text) + 2  # +2 for \n\n
+                
+        return "\n\n".join(pages), page_breaks
+
+    @staticmethod
+    def _parse_docx(path: Path) -> tuple[str, list[int]]:
+        """Extract paragraph text from a .docx file using python-docx."""
+        try:
+            import docx  # type: ignore[import-untyped]
+        except ImportError as exc:
+            raise ImportError(
+                "python-docx is required for DOCX parsing. "
+                "Install it with: pip install python-docx"
+            ) from exc
+
+        doc = docx.Document(str(path))
+        paragraphs = [p.text.strip() for p in doc.paragraphs if p.text and p.text.strip()]
+        return "\n\n".join(paragraphs), [0]
+>>>>>>> 64f1978924fa65699466cd818bae08dc2b072d1c

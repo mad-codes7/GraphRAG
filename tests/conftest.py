@@ -13,6 +13,23 @@ from backend.config import Settings
 from backend.main import create_app
 
 
+@pytest.fixture(autouse=True)
+def isolate_revision_state(tmp_path, monkeypatch):
+    # Tests must never write revision/cache state into the user's knowledge base.
+    from backend.storage.revisions import revisions
+    from backend.api.routes import documents
+    monkeypatch.setattr(revisions, "path", tmp_path / "revisions.sqlite3")
+    monkeypatch.setattr(documents, "UPLOADS_DIR", tmp_path / "uploads")
+
+
+@pytest.fixture(autouse=True)
+def isolate_unit_health_checks(request, monkeypatch):
+    if "unit" in request.path.parts:
+        from backend.api import health
+        monkeypatch.setattr(health, "_check_neo4j", lambda settings: "connected")
+        monkeypatch.setattr(health, "_check_chromadb", lambda settings: "connected")
+
+
 @pytest.fixture(scope="session")
 def test_settings() -> Settings:
     """Return a Settings instance for testing.

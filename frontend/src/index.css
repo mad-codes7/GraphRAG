@@ -1,4 +1,11 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-html,body,#root{min-height:100%;margin:0}
+
+/* Graph canvas and floating controls use utilities from GraphVisualizer.tsx. */
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 font-sans antialiased;
+  }
+}

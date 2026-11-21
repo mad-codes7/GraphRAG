@@ -44,6 +44,8 @@ class EvidencePath(BaseModel):
     """A graph path mapped to an evidence ID."""
     path_id: str = Field(..., description="Stable identifier (e.g., 'P1').")
     path: GraphPath = Field(..., description="The graph path representing this evidence.")
+    source_ids: list[str] = Field(default_factory=list)
+    explanation: str = ""
 
 
 class AnswerResponse(BaseModel):
@@ -54,3 +56,6 @@ class AnswerResponse(BaseModel):
     sources: list[EvidenceSource] = Field(default_factory=list, description="Authoritative document evidence.")
     evidence_paths: list[EvidencePath] = Field(default_factory=list, description="Authoritative graph evidence.")
     subgraph: Subgraph = Field(..., description="The relevant graph context.")
+    retrieval_trace: dict[str, Any] = Field(default_factory=dict)
+    elapsed_ms: float = 0
+    cache_hit: bool = False
