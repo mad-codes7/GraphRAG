@@ -3,7 +3,6 @@ Dynamic GraphRAG — ChromaDB Repository
 
 Handles vector store operations for DocumentChunks and Entities.
 """
-
 from __future__ import annotations
 
 import json
@@ -18,63 +17,74 @@ from backend.utils.logging import get_logger
 from backend.storage.revisions import revisions
 from backend.retrieval.ranking import bm25, fuse
 
+
 logger = get_logger(__name__)
 
 
 class ChromaRepository:
-    """Repository for managing vector data in ChromaDB."""
+    """Manage vector storage and retrieval using ChromaDB."""
 
     def __init__(self, client: ChromaClient) -> None:
         self.client = client
+
         self.chunks_collection = client.get_chunks_collection()
         self.entities_collection = client.get_entities_collection()
+
         self._corpus = None
         self._corpus_lock = RLock()
 
+    # Store document chunks
+
     def upsert_chunks(
-        self, 
-        chunks: list[DocumentChunk], 
-        extracted_entities: list[dict[str, Any]] | None = None
+        self,
+        chunks: list[DocumentChunk],
+        extracted_entities: list[dict[str, Any]] | None = None,
     ) -> None:
-        """Upsert a list of DocumentChunks into ChromaDB.
-        
-        Metadata includes doc_id, chunk_index, and optionally a JSON string
-        of entities extracted from this chunk to bridge vector search back
-        to the Knowledge Graph.
-        """
+
         if not chunks:
             return
 
-        ids = [chunk.id for chunk in chunks]
-        documents = [chunk.text for chunk in chunks]
-        
+        ids = []
+        documents = []
         metadatas = []
-        for i, chunk in enumerate(chunks):
-            meta: dict[str, Any] = {
+
+        for index, chunk in enumerate(chunks):
+            ids.append(chunk.id)
+            documents.append(chunk.text)
+
+            metadata = {
                 "doc_id": chunk.doc_id,
                 "chunk_index": chunk.chunk_index,
             }
+
             if chunk.page_start is not None:
-                meta["page_start"] = chunk.page_start
+                metadata["page_start"] = chunk.page_start
+
             if chunk.page_end is not None:
-                meta["page_end"] = chunk.page_end
-            # Merge original base metadata
-            meta.update(chunk.metadata)
-            
-            # Add extracted entities if provided
-            if extracted_entities and i < len(extracted_entities):
-                # Chroma metadata values must be str, int, float, or bool
-                meta["entities"] = json.dumps(extracted_entities[i])
-                
-            metadatas.append(meta)
+                metadata["page_end"] = chunk.page_end
+
+            metadata.update(chunk.metadata)
+
+            if extracted_entities and index < len(extracted_entities):
+                metadata["entities"] = json.dumps(
+                    extracted_entities[index]
+                )
+
+            metadatas.append(metadata)
 
         self.chunks_collection.upsert(
             ids=ids,
             documents=documents,
             metadatas=metadatas,
         )
-        logger.info("Upserted %d chunks into ChromaDB", len(chunks))
+
+        logger.info(
+            "Upserted %d chunks into ChromaDB", len(chunks)
+        )
+
         self._corpus = None
+
+    # Semantic vector search
 
     def search_chunks(
         self,
@@ -82,95 +92,253 @@ class ChromaRepository:
         top_k: int = 5,
         document_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Perform semantic search for relevant DocumentChunks, optionally scoped to document_ids."""
-        if not query.strip():
-            return []
 
-        if document_ids is not None and len(document_ids) == 0:
+        if not query.strip() or document_ids == []:
             return []
 
         total_count = self.chunks_collection.count()
+
         if total_count == 0:
             return []
 
-        query_kwargs: dict[str, Any] = {
+        query_params: dict[str, Any] = {
             "query_texts": [query],
             "n_results": min(top_k, total_count),
         }
+
         filters = []
+
         if document_ids:
-            filters.append({"doc_id": {"$in": document_ids}})
-        excluded = revisions.excluded_ids()
-        if excluded:
-            filters.append({"doc_id": {"$nin": excluded}})
-        if filters:
-            query_kwargs["where"] = filters[0] if len(filters) == 1 else {"$and": filters}
+            filters.append({
+                "doc_id": {"$in": document_ids}
+            })
 
-        results = self.chunks_collection.query(**query_kwargs)
+        excluded_ids = revisions.excluded_ids()
 
-        # Chroma returns lists of lists since it supports batched queries
-        if not results["ids"] or not results["ids"][0]:
+        if excluded_ids:
+            filters.append({
+                "doc_id": {"$nin": excluded_ids}
+            })
+
+        if len(filters) == 1:
+            query_params["where"] = filters[0]
+
+        elif len(filters) > 1:
+            query_params["where"] = {"$and": filters}
+
+        response = self.chunks_collection.query(
+            **query_params
+        )
+
+        if not response["ids"] or not response["ids"][0]:
             return []
 
         search_results = []
-        for i in range(len(results["ids"][0])):
+
+        for index, chunk_id in enumerate(response["ids"][0]):
+
+            document = (
+                response["documents"][0][index]
+                if response["documents"]
+                else ""
+            )
+
+            metadata = (
+                response["metadatas"][0][index]
+                if response["metadatas"]
+                else {}
+            )
+
+            distance = (
+                response["distances"][0][index]
+                if response.get("distances")
+                else 0.0
+            )
+
             search_results.append({
-                "id": results["ids"][0][i],
-                "document": results["documents"][0][i] if results["documents"] else "",
-                "metadata": results["metadatas"][0][i] if results["metadatas"] else {},
-                "distance": results["distances"][0][i] if results.get("distances") else 0.0,
+                "id": chunk_id,
+                "document": document,
+                "metadata": metadata,
+                "distance": distance,
             })
-            
+
         return search_results
 
-    def keyword_search_chunks(self, query: str, top_k=20, document_ids=None):
+    # Keyword-based retrieval using BM25
+
+    def keyword_search_chunks(
+        self,
+        query: str,
+        top_k: int = 20,
+        document_ids: list[str] | None = None,
+    ):
+
         if document_ids == []:
             return []
+
         with self._corpus_lock:
-            stamp = (revisions.generation(), self.chunks_collection.count())
-            if self._corpus is None or self._corpus[0] != stamp or self._corpus[1] < monotonic():
+
+            generation = revisions.generation()
+            total_chunks = self.chunks_collection.count()
+
+            stamp = (generation, total_chunks)
+
+            refresh_required = (
+                self._corpus is None
+                or self._corpus[0] != stamp
+                or self._corpus[1] < monotonic()
+            )
+
+            if refresh_required:
+
                 corpus = []
-                for offset in range(0, stamp[1], 500):
-                    result = self.chunks_collection.get(limit=500, offset=offset, include=["documents", "metadatas"])
-                    corpus.extend({"id": identifier, "document": text or "", "metadata": metadata or {}}
-                                  for identifier, text, metadata in zip(result["ids"], result["documents"], result["metadatas"]))
-                self._corpus = (stamp, monotonic() + 30, corpus)
+                batch_size = 500
+
+                for offset in range(
+                    0, total_chunks, batch_size
+                ):
+
+                    response = self.chunks_collection.get(
+                        limit=batch_size,
+                        offset=offset,
+                        include=["documents", "metadatas"],
+                    )
+
+                    for chunk_id, text, metadata in zip(
+                        response["ids"],
+                        response["documents"],
+                        response["metadatas"],
+                    ):
+
+                        corpus.append({
+                            "id": chunk_id,
+                            "document": text or "",
+                            "metadata": metadata or {},
+                        })
+
+                self._corpus = (
+                    stamp,
+                    monotonic() + 30,
+                    corpus,
+                )
+
             corpus = self._corpus[2]
-        excluded = set(revisions.excluded_ids())
-        corpus = [item for item in corpus if item["metadata"].get("doc_id") not in excluded
-                  and (document_ids is None or item["metadata"].get("doc_id") in document_ids)]
-        return bm25(query, corpus)[:top_k]
 
-    def hybrid_search_chunks(self, query, top_k=5, document_ids=None):
-        size = min(100, top_k * 4)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            vector = pool.submit(self.search_chunks, query, size, document_ids)
-            keyword = pool.submit(self.keyword_search_chunks, query, size, document_ids)
+        excluded_ids = set(revisions.excluded_ids())
+        filtered_corpus = []
+
+        for item in corpus:
+
+            doc_id = item["metadata"].get("doc_id")
+
+            if doc_id in excluded_ids:
+                continue
+
+            if document_ids is not None:
+                if doc_id not in document_ids:
+                    continue
+
+            filtered_corpus.append(item)
+
+        ranked_results = bm25(query, filtered_corpus)
+
+        return ranked_results[:top_k]
+
+    # Hybrid vector and keyword retrieval
+
+    def hybrid_search_chunks(
+        self,
+        query,
+        top_k=5,
+        document_ids=None,
+    ):
+
+        candidate_count = min(100, top_k * 4)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+
+            vector_task = executor.submit(
+                self.search_chunks,
+                query,
+                candidate_count,
+                document_ids,
+            )
+
+            keyword_task = executor.submit(
+                self.keyword_search_chunks,
+                query,
+                candidate_count,
+                document_ids,
+            )
+
             try:
-                vector_results = vector.result()
-            except Exception:
-                logger.warning("Vector search unavailable; using keyword retrieval", exc_info=True)
-                vector_results = []
-            return fuse(vector_results, keyword.result(), top_k)
+                vector_results = vector_task.result()
 
-    def delete_chunks_by_doc_id(self, doc_id: str) -> None:
-        """Delete all vector chunks belonging to a specific document."""
+            except Exception:
+                logger.warning(
+                    "Vector search unavailable; using keyword retrieval",
+                    exc_info=True,
+                )
+
+                vector_results = []
+
+            keyword_results = keyword_task.result()
+
+            return fuse(
+                vector_results,
+                keyword_results,
+                top_k,
+            )
+
+    # Delete chunks belonging to a document
+
+    def delete_chunks_by_doc_id(
+        self,
+        doc_id: str,
+    ) -> None:
+
         if not doc_id:
             return
+
         try:
-            self.chunks_collection.delete(where={"doc_id": doc_id})
+            self.chunks_collection.delete(
+                where={"doc_id": doc_id}
+            )
+
             self._corpus = None
-            logger.info("Deleted ChromaDB chunks for document %s", doc_id)
+
+            logger.info(
+                "Deleted ChromaDB chunks for document %s",
+                doc_id,
+            )
+
         except Exception as exc:
-            logger.warning("Failed to delete ChromaDB chunks for %s: %s", doc_id, exc)
+            logger.warning(
+                "Failed to delete ChromaDB chunks for %s: %s",
+                doc_id,
+                exc,
+            )
+
+    # Reset database collections for testing
 
     def clear_collections(self) -> None:
-        """DANGER: Delete all data. (For tests)"""
+
         try:
-            self.client.client.delete_collection(self.chunks_collection.name)
-            self.client.client.delete_collection(self.entities_collection.name)
-            # Re-create them empty
-            self.chunks_collection = self.client.get_chunks_collection()
-            self.entities_collection = self.client.get_entities_collection()
+            self.client.client.delete_collection(
+                self.chunks_collection.name
+            )
+
+            self.client.client.delete_collection(
+                self.entities_collection.name
+            )
+
+            self.chunks_collection = (
+                self.client.get_chunks_collection()
+            )
+
+            self.entities_collection = (
+                self.client.get_entities_collection()
+            )
+
         except Exception:
             pass
