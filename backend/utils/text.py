@@ -1,7 +1,7 @@
 """
 Dynamic GraphRAG — Text Utilities
 
-Shared text cleaning and normalization helpers used across the pipeline.
+Shared helpers for text cleaning and normalization across the pipeline.
 """
 
 from __future__ import annotations
@@ -11,26 +11,42 @@ import unicodedata
 
 
 def clean_text(text: str) -> str:
-    """Normalize whitespace and strip control characters.
-
-    - Collapses runs of whitespace into single spaces.
-    - Removes non-printable control characters (keeps newlines).
-    - Strips leading/trailing whitespace.
     """
-    # Remove control chars except newline and tab
+    Normalize whitespace and remove control characters.
+
+    - Replace consecutive whitespace with single spaces.
+    - Remove non-printable control characters while preserving newlines.
+    - Remove leading and trailing whitespace.
+    """
+
+    # Remove control characters except newline and tab
     text = "".join(
-        ch for ch in text
-        if ch in ("\n", "\t") or not unicodedata.category(ch).startswith("C")
+        ch
+        for ch in text
+        if ch in ("\n", "\t")
+        or not unicodedata.category(ch).startswith("C")
     )
-    # Collapse whitespace runs (but keep single newlines)
-    text = re.sub(r"[^\S\n]+", " ", text)
-    # Collapse multiple blank lines into at most two newlines
-    text = re.sub(r"\n{3,}", "\n\n", text)
+
+    # Normalize whitespace while preserving newlines
+    text = re.sub(
+        r"[^\S\n]+", " ", text
+    )
+
+    # Limit consecutive newlines to two
+    text = re.sub(
+        r"\n{3,}", "\n\n", text
+    )
+
     return text.strip()
 
 
 def truncate(text: str, max_length: int = 200) -> str:
-    """Truncate *text* to *max_length* characters, appending '…' if cut."""
+    """
+    Truncate text to the specified maximum length,
+    appending '…' when necessary.
+    """
+
     if len(text) <= max_length:
         return text
-    return text[: max_length - 1] + "…"
+
+    return text[:max_length - 1] + "…"
