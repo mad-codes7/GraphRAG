@@ -379,6 +379,20 @@ class ChromaVectorStore:
         )
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 def _split_csv(value: str) -> list[str]:
     """Convert comma-separated metadata into a list."""
 
