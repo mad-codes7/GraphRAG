@@ -1,8 +1,8 @@
 """
 Dynamic GraphRAG — Relation Extractor
 
-Abstract base class and LLM-based implementation for extracting
-Subject-Predicate-Object triplets from text given a set of entities.
+Defines the abstract relation extractor interface and its LLM-backed
+Subject-Predicate-Object triplet extractor.
 """
 
 from __future__ import annotations
@@ -11,12 +11,10 @@ import abc
 from typing import Any
 
 from backend.models.triplet import Entity, Triplet
-from backend.utils.logging import get_logger
 from backend.utils.llm_client import LLMClient
+from backend.utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-# ── Extraction prompt ────────────────────────────────────────
 
 _RELATION_SYSTEM_PROMPT = (
     "You are a precise Relation Extraction system. "
@@ -55,14 +53,8 @@ Text:
 """
 
 
-# ── Abstract Base ────────────────────────────────────────────
-
-
 class BaseRelationExtractor(abc.ABC):
-    """Abstract interface for relation extraction.
-
-    Subclass this to plug in different extraction approaches.
-    """
+    """Abstract contract for S-P-O relation extraction providers."""
 
     @abc.abstractmethod
     def extract(
@@ -70,104 +62,94 @@ class BaseRelationExtractor(abc.ABC):
         text: str,
         entities: list[Entity],
     ) -> list[Triplet]:
-        """Extract S-P-O triplets from *text* given known *entities*."""
+        """Extract S-P-O triplets from text using the provided entities."""
         ...
 
 
-# ── LLM Implementation ──────────────────────────────────────
-
-
 class LLMRelationExtractor(BaseRelationExtractor):
-    """Extract relations using a configured LLM provider."""
+    """Extracts Subject-Predicate-Object triplets using an LLMClient."""
 
     def __init__(self, llm_client: LLMClient) -> None:
         self.llm = llm_client
+
+    def _resolve_entity(self, raw_name: str, lookup: dict[str, Entity]) -> Entity | None:
+        """Resolve an entity name by exact lowercase match, falling back to substring match."""
+        exact = lookup.get(raw_name.lower())
+        return exact if exact is not None else self._fuzzy_match(raw_name, lookup)
+
+    def _build_triplet(self, record: dict[str, Any], lookup: dict[str, Entity]) -> Triplet | None:
+        """Parse and link one raw relation dictionary into a Triplet, or return None."""
+        subj_name = record.get("subject", "").strip()
+        obj_name = record.get("object", "").strip()
+        predicate = record.get("predicate", "").strip()
+        score = float(record.get("confidence", 1.0))
+
+        if not subj_name or not obj_name or not predicate:
+            return None
+
+        subj_entity = self._resolve_entity(subj_name, lookup)
+        obj_entity = self._resolve_entity(obj_name, lookup)
+        if not subj_entity or not obj_entity:
+            logger.debug("Skipping triplet — could not match entities: %s -> %s", subj_name, obj_name)
+            return None
+
+        return Triplet(
+            subject=subj_entity,
+            predicate=predicate,
+            object=obj_entity,
+            confidence=min(max(score, 0.0), 1.0),
+        )
 
     def extract(
         self,
         text: str,
         entities: list[Entity],
     ) -> list[Triplet]:
-        """Call the LLM to extract relations, validate with Pydantic."""
+        """Prompt the LLM to extract relationships between known entities."""
         if not text.strip() or not entities:
             return []
 
-        entity_names = [e.name for e in entities]
-        # Build a lookup for quick entity matching
-        entity_map: dict[str, Entity] = {
-            e.name.lower(): e for e in entities
-        }
-
-        prompt = _RELATION_USER_PROMPT.format(
+        lookup: dict[str, Entity] = {ent.name.lower(): ent for ent in entities}
+        formatted_prompt = _RELATION_USER_PROMPT.format(
             text=text,
-            entities=", ".join(entity_names),
+            entities=", ".join(ent.name for ent in entities),
         )
 
         try:
-            raw_relations: list[dict[str, Any]] = self.llm.generate_json(
-                prompt=prompt,
+            payload: list[dict[str, Any]] = self.llm.generate_json(
+                prompt=formatted_prompt,
                 system_prompt=_RELATION_SYSTEM_PROMPT,
             )
         except Exception as exc:
             logger.error("Relation extraction failed: %s", exc)
             return []
 
-        if not isinstance(raw_relations, list):
-            logger.warning("LLM returned non-list for relations: %s", type(raw_relations))
+        if not isinstance(payload, list):
+            logger.warning("LLM returned non-list for relations: %s", type(payload))
             return []
 
-        triplets: list[Triplet] = []
-        for raw in raw_relations:
+        extracted: list[Triplet] = []
+        for entry in payload:
             try:
-                subj_name = raw.get("subject", "").strip()
-                obj_name = raw.get("object", "").strip()
-                predicate = raw.get("predicate", "").strip()
-                confidence = float(raw.get("confidence", 1.0))
-
-                if not subj_name or not obj_name or not predicate:
-                    continue
-
-                # Match entities (case-insensitive)
-                subj_entity = entity_map.get(subj_name.lower())
-                obj_entity = entity_map.get(obj_name.lower())
-
-                # If the LLM used a slightly different name, try substring match
-                if not subj_entity:
-                    subj_entity = self._fuzzy_match(subj_name, entity_map)
-                if not obj_entity:
-                    obj_entity = self._fuzzy_match(obj_name, entity_map)
-
-                if not subj_entity or not obj_entity:
-                    logger.debug(
-                        "Skipping triplet — could not match entities: %s -> %s",
-                        subj_name,
-                        obj_name,
-                    )
-                    continue
-
-                triplet = Triplet(
-                    subject=subj_entity,
-                    predicate=predicate,
-                    object=obj_entity,
-                    confidence=min(max(confidence, 0.0), 1.0),
-                )
-                triplets.append(triplet)
+                triplet = self._build_triplet(entry, lookup)
+                if triplet is not None:
+                    extracted.append(triplet)
             except Exception as exc:
-                logger.warning("Skipping invalid relation %s: %s", raw, exc)
+                logger.warning("Skipping invalid relation %s: %s", entry, exc)
 
         logger.info(
             "Extracted %d triplets from text (%d chars, %d entities)",
-            len(triplets),
+            len(extracted),
             len(text),
             len(entities),
         )
-        return triplets
+        return extracted
 
     @staticmethod
     def _fuzzy_match(name: str, entity_map: dict[str, Entity]) -> Entity | None:
-        """Simple substring-based fuzzy matching for entity names."""
-        name_lower = name.lower()
-        for key, entity in entity_map.items():
-            if name_lower in key or key in name_lower:
-                return entity
-        return None
+        """Fallback substring match when an entity name varies slightly."""
+        needle = name.lower()
+        return next(
+            (entity for key, entity in entity_map.items() if needle in key or key in needle),
+            None,
+        )

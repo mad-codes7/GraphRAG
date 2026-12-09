@@ -1,8 +1,8 @@
 """
-Dynamic GraphRAG — Text Chunker
+Dynamic GraphRAG — Overlapping Text Chunker
 
-Splits document text into overlapping chunks while preserving metadata
-about each chunk's position in the original document.
+Breaks document text into overlapping chunks while tracking character offsets
+and page ranges back to the source document.
 """
 
 from __future__ import annotations
@@ -12,17 +12,11 @@ from backend.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+_BOUNDARY_DELIMITERS = ("\n\n", ".\n", ". ", "!\n", "! ", "?\n", "? ", "\n")
+
 
 class TextChunker:
-    """Split text into fixed-size chunks with configurable overlap.
-
-    Parameters
-    ----------
-    chunk_size : int
-        Target number of characters per chunk.
-    chunk_overlap : int
-        Number of overlapping characters between consecutive chunks.
-    """
+    """Segments text into bounded, overlapping DocumentChunk objects."""
 
     def __init__(self, chunk_size: int = 1000, chunk_overlap: int = 200) -> None:
         if chunk_size < 50:
@@ -35,7 +29,7 @@ class TextChunker:
         self.chunk_overlap = chunk_overlap
 
     def chunk_document(self, document: Document) -> list[DocumentChunk]:
-        """Split a Document into DocumentChunks."""
+        """Split a Document instance into indexed DocumentChunk items."""
         return self.chunk_text(
             text=document.content,
             doc_id=document.id,
@@ -50,81 +44,77 @@ class TextChunker:
         base_metadata: dict | None = None,
         page_breaks: list[int] | None = None,
     ) -> list[DocumentChunk]:
-        """Split raw text into overlapping DocumentChunks.
-
-        Tries to break at sentence boundaries when possible.
-        """
+        """Split raw text into overlapping chunks aligned near sentence boundaries."""
         if not text.strip():
             return []
 
-        base_metadata = base_metadata or {}
-        chunks: list[DocumentChunk] = []
-        step = self.chunk_size - self.chunk_overlap
-        start = 0
-        index = 0
+        shared_meta = base_metadata or {}
+        output_chunks: list[DocumentChunk] = []
+        stride = max(self.chunk_size - self.chunk_overlap, 1)
+        cursor = 0
+        chunk_idx = 0
+        text_len = len(text)
 
-        while start < len(text):
-            end = min(start + self.chunk_size, len(text))
-            raw_slice = text[start:end]
+        while cursor < text_len:
+            limit = min(cursor + self.chunk_size, text_len)
+            window = text[cursor:limit]
 
-            # Try to break at a sentence boundary (look for last period/newline)
-            if end < len(text):
-                adjusted = self._find_break_point(raw_slice)
-                if adjusted:
-                    end = start + len(adjusted)
-                    raw_slice = adjusted
+            if limit < text_len:
+                snapped = self._find_break_point(window)
+                if snapped:
+                    limit = cursor + len(snapped)
+                    window = snapped
 
-            chunk_text = raw_slice.strip()
-            if chunk_text:
-                page_start, page_end = None, None
-                if page_breaks:
-                    page_start = next((i for i, b in enumerate(reversed(page_breaks)) if start >= b), 0)
-                    page_start = len(page_breaks) - page_start
-                    
-                    end_idx = max(start, end - 1)
-                    page_end = next((i for i, b in enumerate(reversed(page_breaks)) if end_idx >= b), 0)
-                    page_end = len(page_breaks) - page_end
-
-                chunk = DocumentChunk(
-                    doc_id=doc_id,
-                    text=chunk_text,
-                    chunk_index=index,
-                    char_start=start,
-                    char_end=end,
-                    page_start=page_start,
-                    page_end=page_end,
-                    metadata=base_metadata.copy(),
+            cleaned = window.strip()
+            if cleaned:
+                first_page, last_page = self._resolve_page_span(cursor, limit, page_breaks)
+                output_chunks.append(
+                    DocumentChunk(
+                        doc_id=doc_id,
+                        text=cleaned,
+                        chunk_index=chunk_idx,
+                        char_start=cursor,
+                        char_end=limit,
+                        page_start=first_page,
+                        page_end=last_page,
+                        metadata=shared_meta.copy(),
+                    )
                 )
-                chunks.append(chunk)
-                index += 1
+                chunk_idx += 1
 
-            # Advance by step, but at least 1 char to avoid infinite loop
-            start += max(step, 1)
+            cursor += stride
 
         logger.debug(
             "Chunked %d chars into %d chunks (size=%d, overlap=%d)",
-            len(text),
-            len(chunks),
+            text_len,
+            len(output_chunks),
             self.chunk_size,
             self.chunk_overlap,
         )
-        return chunks
+        return output_chunks
 
-    # ── Private helpers ──────────────────────────────────────
+    @staticmethod
+    def _resolve_page_span(
+        start_offset: int,
+        end_offset: int,
+        page_breaks: list[int] | None,
+    ) -> tuple[int | None, int | None]:
+        """Map character start/end offsets to 1-based start and end page numbers."""
+        if not page_breaks:
+            return None, None
+
+        total_pages = len(page_breaks)
+        start_rev = next((i for i, pos in enumerate(reversed(page_breaks)) if start_offset >= pos), 0)
+        end_pos = max(start_offset, end_offset - 1)
+        end_rev = next((i for i, pos in enumerate(reversed(page_breaks)) if end_pos >= pos), 0)
+        return total_pages - start_rev, total_pages - end_rev
 
     @staticmethod
     def _find_break_point(text: str) -> str | None:
-        """Try to find a sentence boundary near the end of the text.
-
-        Returns the text truncated at the boundary, or None if no good
-        boundary is found in the last 20% of the text.
-        """
-        min_pos = int(len(text) * 0.8)  # don't look too far back
-
-        # Prefer paragraph break, then sentence-ending punctuation
-        for delim in ("\n\n", ".\n", ". ", "!\n", "! ", "?\n", "? ", "\n"):
-            pos = text.rfind(delim, min_pos)
-            if pos != -1:
-                return text[: pos + len(delim)]
-
+        """Locate the latest natural break within the final 20% of a slice."""
+        search_floor = int(len(text) * 0.8)
+        for marker in _BOUNDARY_DELIMITERS:
+            found_at = text.rfind(marker, search_floor)
+            if found_at != -1:
+                return text[: found_at + len(marker)]
         return None

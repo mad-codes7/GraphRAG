@@ -1,18 +1,14 @@
 """
 Dynamic GraphRAG — Entity Normalizer
 
-Basic normalization layer that standardizes entity names so that
-surface-form variations (e.g. "Albert Einstein", "Einstein",
-"A. Einstein") can be mapped to a single canonical entity.
-
-This is a lightweight first version. A more sophisticated entity-
-resolution algorithm will be added in later phases.
+Standardizes entity surface forms (whitespace, casing, and substring aliases)
+within each entity type so duplicate mentions resolve to one canonical entity.
 """
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
+import re
 
 from backend.models.triplet import Entity
 from backend.utils.logging import get_logger
@@ -21,109 +17,70 @@ logger = get_logger(__name__)
 
 
 class EntityNormalizer:
-    """Normalize and deduplicate entities within an extraction result.
-
-    Strategy:
-    1. Canonical name → title-cased, whitespace-collapsed.
-    2. Merge entities whose names are substrings of each other
-       (e.g. "Einstein" ⊂ "Albert Einstein") *and* share the same type.
-    3. Accumulate all surface-form mentions.
-    """
+    """Canonicalizes entity names and merges same-type surface aliases."""
 
     def normalize(self, entities: list[Entity]) -> list[Entity]:
-        """Return a deduplicated, normalized list of entities."""
+        """Standardize names and consolidate matching entities per entity type."""
         if not entities:
             return []
 
-        # Step 1: normalise individual names
-        for ent in entities:
-            ent.name = self._normalize_name(ent.name)
+        for item in entities:
+            item.name = self._normalize_name(item.name)
 
-        # Step 2: group by type, then merge within each group
-        by_type: dict[str, list[Entity]] = defaultdict(list)
-        for ent in entities:
-            by_type[ent.type].append(ent)
+        grouped_by_type: dict[str, list[Entity]] = defaultdict(list)
+        for item in entities:
+            grouped_by_type[item.type].append(item)
 
-        merged: list[Entity] = []
-        for ent_type, group in by_type.items():
-            merged.extend(self._merge_group(group))
+        consolidated: list[Entity] = []
+        for group_items in grouped_by_type.values():
+            consolidated.extend(self._merge_group(group_items))
 
-        logger.debug(
-            "Normalized %d entities → %d unique entities",
-            len(entities),
-            len(merged),
-        )
-        return merged
+        logger.debug("Normalized %d entities -> %d unique entities", len(entities), len(consolidated))
+        return consolidated
 
     def normalize_name(self, name: str) -> str:
-        """Public access to the name normalizer."""
+        """Normalize a single entity name string."""
         return self._normalize_name(name)
-
-    # ── Private helpers ──────────────────────────────────────
 
     @staticmethod
     def _normalize_name(name: str) -> str:
-        """Collapse whitespace and apply title-case."""
-        name = re.sub(r"\s+", " ", name).strip()
-        # Title-case but preserve all-uppercase acronyms (e.g. "NASA")
-        if not name.isupper():
-            name = name.title()
-        return name
+        """Collapse repeated whitespace and title-case non-acronym names."""
+        collapsed = re.sub(r"\s+", " ", name).strip()
+        return collapsed if collapsed.isupper() else collapsed.title()
 
     @staticmethod
     def _merge_group(group: list[Entity]) -> list[Entity]:
-        """Merge entities within the same type group by substring matching.
+        """Merge shorter alias forms into the longest canonical entity in a group."""
+        group.sort(key=lambda item: len(item.name), reverse=True)
+        kept: list[Entity] = []
 
-        The longest name is chosen as canonical. Shorter names that are
-        substrings of the longer name are absorbed.
-        """
-        # Sort longest-name-first so canonical forms are preferred
-        group.sort(key=lambda e: len(e.name), reverse=True)
+        for candidate in group:
+            target = next((canon for canon in kept if _is_name_match(candidate.name, canon.name)), None)
+            if target is not None:
+                target.mentions = sorted(set(target.mentions) | set(candidate.mentions) | {candidate.name})
+                if len(candidate.description) > len(target.description):
+                    target.description = candidate.description
+            else:
+                candidate.mentions = sorted(set(candidate.mentions) | {candidate.name})
+                kept.append(candidate)
 
-        canonical: list[Entity] = []
-
-        for entity in group:
-            merged_into = None
-            for canon in canonical:
-                if _is_name_match(entity.name, canon.name):
-                    # Absorb: add mentions, keep the longer canonical name
-                    all_mentions = set(canon.mentions) | set(entity.mentions) | {entity.name}
-                    canon.mentions = sorted(all_mentions)
-                    # Prefer the longer description
-                    if len(entity.description) > len(canon.description):
-                        canon.description = entity.description
-                    merged_into = canon
-                    break
-
-            if merged_into is None:
-                entity.mentions = sorted(set(entity.mentions) | {entity.name})
-                canonical.append(entity)
-
-        return canonical
+        return kept
 
 
 def _is_name_match(short: str, long: str) -> bool:
-    """Check if *short* is a plausible alias for *long*.
+    """Return True if *short* matches *long* as an exact, whole-word, or surname alias."""
+    short_norm = short.lower().strip()
+    long_norm = long.lower().strip()
 
-    Rules:
-    - Exact match (case-insensitive).
-    - *short* is a whole-word substring of *long* (case-insensitive).
-    - Last-name match: last token of *short* equals last token of *long*.
-    """
-    s = short.lower().strip()
-    l = long.lower().strip()
-
-    if s == l:
+    if short_norm == long_norm:
         return True
-        
-    # Whole-word substring match
-    if re.search(rf"\b{re.escape(s)}\b", l):
+    if re.search(rf"\b{re.escape(short_norm)}\b", long_norm):
         return True
 
-    # Last-name heuristic
-    s_parts = s.split()
-    l_parts = l.split()
-    if s_parts and l_parts and s_parts[-1] == l_parts[-1] and len(s_parts) == 1:
-        return True
-
-    return False
+    short_tokens = short_norm.split()
+    long_tokens = long_norm.split()
+    return bool(
+        len(short_tokens) == 1
+        and long_tokens
+        and short_tokens[-1] == long_tokens[-1]
+    )

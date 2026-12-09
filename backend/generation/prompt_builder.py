@@ -45,24 +45,35 @@ Ensure your output is raw JSON, do not include markdown blocks around it if poss
 """
 
     @staticmethod
+    def _format_history(chat_history: Sequence[ChatMessage] | None) -> str:
+        """Render the latest chat turns so follow-up pronouns can be resolved."""
+        if not chat_history:
+            return ""
+
+        recent_turns = list(chat_history)[-6:]
+        formatted_lines = [
+            f"{'USER' if turn.role == 'user' else 'ASSISTANT'}: {turn.content}"
+            for turn in recent_turns
+            if turn.content.strip()
+        ]
+        if not formatted_lines:
+            return ""
+
+        header = (
+            "CONVERSATION HISTORY (for resolving follow-up references only; "
+            "still answer ONLY from provided evidence):\n"
+        )
+        return header + "\n".join(formatted_lines) + "\n\n"
+
+    @staticmethod
     def build(
         question: str,
         context_string: str,
         chat_history: Sequence[ChatMessage] | None = None,
     ) -> str:
-        """Builds the user prompt combining optional chat history, the question, and context."""
-        history_block = ""
-        if chat_history:
-            recent = list(chat_history)[-6:]
-            lines = [
-                f"{'USER' if msg.role == 'user' else 'ASSISTANT'}: {msg.content}"
-                for msg in recent
-                if msg.content.strip()
-            ]
-            if lines:
-                history_block = "CONVERSATION HISTORY (for resolving follow-up references only; still answer ONLY from provided evidence):\n" + "\n".join(lines) + "\n\n"
-
-        return f"""{history_block}QUESTION:
+        """Assemble the complete user prompt from optional history, question, and evidence."""
+        history_section = PromptBuilder._format_history(chat_history)
+        return f"""{history_section}QUESTION:
 {question}
 
 {context_string}
