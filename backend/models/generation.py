@@ -1,3 +1,10 @@
+"""
+Dynamic GraphRAG — Generation & Explainability Models
+
+Pydantic schemas for grounded answers, claim-level citations, source passages,
+graph evidence paths, and the final API response payload.
+"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -8,7 +15,8 @@ from backend.models.retrieval import GraphPath, Subgraph
 
 
 class Claim(BaseModel):
-    """A single factual claim made by the LLM and its supporting evidence."""
+    """Single factual statement paired with its supporting evidence IDs."""
+
     text: str = Field(..., description="The factual statement or claim.")
     evidence_ids: list[str] = Field(
         default_factory=list,
@@ -17,7 +25,8 @@ class Claim(BaseModel):
 
 
 class GeneratedAnswer(BaseModel):
-    """The internal structured output expected directly from the LLM."""
+    """Structured JSON payload expected directly from the LLM."""
+
     answer: str = Field(
         ...,
         description="The full synthesized answer paragraph(s), or a clear statement of insufficient evidence.",
@@ -29,7 +38,8 @@ class GeneratedAnswer(BaseModel):
 
 
 class EvidenceSource(BaseModel):
-    """A document chunk mapped to an evidence ID."""
+    """Document passage mapped to a stable S# citation identifier."""
+
     source_id: str = Field(..., description="Stable identifier (e.g., 'S1').")
     document_id: str = Field(..., description="The original document ID.")
     document_name: str | None = Field(default=None, description="The original document filename.")
@@ -41,7 +51,8 @@ class EvidenceSource(BaseModel):
 
 
 class EvidencePath(BaseModel):
-    """A graph path mapped to an evidence ID."""
+    """Knowledge-graph reasoning path mapped to a stable P# identifier."""
+
     path_id: str = Field(..., description="Stable identifier (e.g., 'P1').")
     path: GraphPath = Field(..., description="The graph path representing this evidence.")
     source_ids: list[str] = Field(default_factory=list)
@@ -49,7 +60,8 @@ class EvidencePath(BaseModel):
 
 
 class AnswerResponse(BaseModel):
-    """The final API response containing the answer, claims, and all verifiable backend evidence."""
+    """Final validated response returned to the client with full provenance."""
+
     query: str = Field(..., description="The original user query.")
     answer: str = Field(..., description="The validated, generated answer.")
     claims: list[Claim] = Field(default_factory=list, description="Validated claims and citations.")
