@@ -104,7 +104,7 @@ class HybridRetriever:
             )
 
         if mode == 'vector':
-            return RetrievalResult(query=query, chunks=retrieval_chunks, subgraph=Subgraph(), trace=RetrievalTrace(query=query.question, vector_search={'top_k': top_k, 'results_count': len(retrieval_chunks), 'mode': mode}, candidate_entities=[], resolved_seed_entities=[], graph_traversal={'hops': 0, 'nodes_examined': 0}, pruning={'input_paths': 0, 'output_paths': 0}, paths_found=0, paths_returned=0))
+            return RetrievalResult(query=query, chunks=retrieval_chunks, seed_entities=[], paths=[], subgraph=Subgraph(), trace=RetrievalTrace(query=query.question, vector_search={'top_k': top_k, 'results_count': len(retrieval_chunks), 'mode': mode}, candidate_entities=[], resolved_seed_entities=[], graph_traversal={'hops': 0, 'nodes_examined': 0}, pruning={'input_paths': 0, 'output_paths': 0}, paths_found=0, paths_returned=0))
 
         # 2. Extract Candidate Entities
         candidate_names = set()
