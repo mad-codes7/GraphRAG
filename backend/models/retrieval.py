@@ -6,7 +6,7 @@ Defines the core data structures for Hybrid Retrieval.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Optional, Literal
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,7 @@ from backend.models.triplet import Entity, Triplet
 class RetrievalQuery(BaseModel):
     """The incoming query request."""
     question: str
+    mode: Literal['vector', 'graph', 'hybrid', 'adaptive'] | None = None
     top_k: Optional[int] = Field(default=None, ge=1)
     hops: Optional[int] = Field(default=None, ge=1, le=5)
 

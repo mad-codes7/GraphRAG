@@ -7,6 +7,7 @@ Orchestrates vector search, seed entity resolution, and knowledge graph traversa
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from backend.config import Settings
@@ -45,17 +46,11 @@ class BasicSubgraphPruner:
         paths = sorted(paths, key=lambda p: p.hops)
 
         for path in paths:
-            # Check if this path would push us over the limit
-            if (len(unique_nodes) >= self.max_nodes or 
-                len(unique_relationships) >= self.max_relationships):
-                break
-                
-            for node in path.nodes:
-                unique_nodes.add(node.name)
-            for rel in path.relationships:
-                # Naive unique key for relationships: (start_node)-[type]->(end_node)
-                # Note: this relies on the graph traversal ordering, so a tuple of the dict items works if normalized
-                unique_relationships.add(str(rel))
+            next_nodes = unique_nodes | {node.name for node in path.nodes}
+            next_relationships = unique_relationships | {str(rel) for rel in path.relationships}
+            if len(next_nodes) > self.max_nodes or len(next_relationships) > self.max_relationships:
+                continue
+            unique_nodes, unique_relationships = next_nodes, next_relationships
             pruned_paths.append(path)
             
         return pruned_paths
@@ -83,8 +78,11 @@ class HybridRetriever:
         top_k = query.top_k or self.settings.default_top_k
         hops = query.hops or self.settings.default_k_hops
 
+        mode = query.mode or self.settings.retrieval_mode
+        if mode == 'adaptive':
+            mode = 'hybrid' if re.search(r'\b(how|why|related|relationship|between|connected|compare)\b', query.question, re.I) else 'vector'
         # 1. Vector Search
-        search_results = self.chroma.search_chunks(query.question, top_k=top_k)
+        search_results = self.chroma.search_chunks(query.question, top_k=top_k) if mode != 'graph' else []
         retrieval_chunks = []
         for res in search_results:
             meta = res.get("metadata", {})
@@ -104,6 +102,9 @@ class HybridRetriever:
                     entities=entities,
                 )
             )
+
+        if mode == 'vector':
+            return RetrievalResult(query=query, chunks=retrieval_chunks, subgraph=Subgraph(), trace=RetrievalTrace(query=query.question, vector_search={'top_k': top_k, 'results_count': len(retrieval_chunks), 'mode': mode}, candidate_entities=[], resolved_seed_entities=[], graph_traversal={'hops': 0, 'nodes_examined': 0}, pruning={'input_paths': 0, 'output_paths': 0}, paths_found=0, paths_returned=0))
 
         # 2. Extract Candidate Entities
         candidate_names = set()
@@ -202,7 +203,7 @@ class HybridRetriever:
         nodes_examined = sum(len(p.nodes) for p in raw_paths)
         trace = RetrievalTrace(
             query=query.question,
-            vector_search={"top_k": top_k, "results_count": len(retrieval_chunks)},
+            vector_search={"top_k": top_k, "results_count": len(retrieval_chunks), "mode": mode},
             candidate_entities=list(candidate_names),
             resolved_seed_entities=[s.name for s in seed_entities],
             graph_traversal={"hops": hops, "nodes_examined": nodes_examined},

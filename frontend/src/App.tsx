@@ -1,148 +1,55 @@
-import React, { useState } from 'react';
-import { Search, Loader2, AlertCircle, Maximize2, Minimize2 } from 'lucide-react';
-import type { AnswerResponse } from './types';
-import AnswerCard from './components/AnswerCard';
-import EvidencePanel from './components/EvidencePanel';
+import {useEffect,useRef,useState,useCallback} from 'react';
+import type {FormEvent} from 'react';
+import {Home,MessageCircle,Network,FileText,CalendarDays,BarChart3,Sun,Moon,Menu,Layers,Paperclip,Send,User,Upload,ArrowRight,RefreshCw,Loader2,AlertCircle} from 'lucide-react';
+import type {AnswerResponse,Document,Subgraph} from './types';
 import GraphVisualizer from './components/GraphVisualizer';
-
-import DocumentManager from './components/DocumentManager';
-
-function App() {
-  const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<AnswerResponse | null>(null);
-  const [isGraphFullScreen, setIsGraphFullScreen] = useState(false);
-
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim()) return;
-
-    setLoading(true);
-    setError(null);
-    setResult(null);
-
-    try {
-      const res = await fetch('http://localhost:8000/api/v1/query/answer', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          question: query,
-          top_k: 5,
-          hops: 2
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `Server error: ${res.status}`);
-      }
-
-      const data: AnswerResponse = await res.json();
-      setResult(data);
-    } catch (err: any) {
-      setError(err.message || 'An unexpected error occurred');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center py-10 px-4 font-sans">
-      <div className="w-full max-w-5xl">
-        
-        {/* Header & Search */}
-        <div className="mb-8 text-center space-y-4">
-          <h1 className="text-4xl font-extrabold text-slate-800 tracking-tight">
-            Dynamic GraphRAG
-          </h1>
-          <p className="text-slate-500">Upload documents and ask any question to generate an explainable answer backed by the Knowledge Graph.</p>
-        </div>
-
-        <DocumentManager />
-          
-        <form onSubmit={handleSearch} className="max-w-2xl mx-auto mt-6 relative mb-12">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g., Where did Einstein work and where is it located?"
-              className="w-full pl-12 pr-4 py-4 rounded-full border border-slate-200 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-lg transition-shadow"
-            />
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={24} />
-            <button
-              type="submit"
-              disabled={loading || !query.trim()}
-              className="absolute right-2 top-1/2 -translate-y-1/2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-full font-medium transition-colors disabled:opacity-50"
-            >
-              Ask
-            </button>
-          </form>
-
-        {/* State Displays */}
-        {loading && (
-          <div className="flex flex-col items-center justify-center py-20 space-y-4 text-slate-500">
-            <Loader2 className="animate-spin text-blue-500" size={48} />
-            <p className="text-lg">Traversing the knowledge graph and generating answer...</p>
-          </div>
-        )}
-
-        {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 p-6 rounded-xl flex items-start space-x-3 mb-8">
-            <AlertCircle className="flex-shrink-0 mt-0.5" />
-            <div>
-              <h3 className="font-semibold">Error</h3>
-              <p>{error}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Results Layout */}
-        {result && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            
-            {/* Left Column: Answer & Evidence Panel */}
-            <div className="lg:col-span-7 space-y-6 flex flex-col h-[800px]">
-              {/* Answer Box */}
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex-shrink-0">
-                <AnswerCard answer={result.answer} claims={result.claims} />
-              </div>
-              
-              {/* Evidence Details (scrollable) */}
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex-1 overflow-y-auto">
-                <EvidencePanel sources={result.sources} paths={result.evidence_paths} />
-              </div>
-            </div>
-
-            {/* Right Column: Graph Visualizer */}
-            <div className={
-              isGraphFullScreen
-                ? "fixed inset-0 z-50 bg-slate-900 flex flex-col"
-                : "lg:col-span-5 bg-slate-900 rounded-2xl shadow-sm border border-slate-700 overflow-hidden h-[800px] flex flex-col"
-            }>
-              <div className="p-4 border-b border-slate-700 bg-slate-800 flex justify-between items-center">
-                <h3 className="font-semibold text-slate-200">Retrieved Subgraph</h3>
-                <button 
-                  onClick={() => setIsGraphFullScreen(!isGraphFullScreen)}
-                  className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
-                  title={isGraphFullScreen ? "Exit Full Screen" : "Full Screen"}
-                >
-                  {isGraphFullScreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-                </button>
-              </div>
-              <div className="flex-1 relative">
-                <GraphVisualizer subgraph={result.subgraph} />
-              </div>
-            </div>
-
-          </div>
-        )}
-
-      </div>
-    </div>
-  );
+import './App.css';
+const base=(import.meta.env.VITE_API_BASE_URL||'/api/v1').replace(/\/$/,'');
+async function api<T>(path:string,init?:RequestInit):Promise<T>{const r=await fetch(base+path,init);if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(typeof e.detail==='string'?e.detail:'Request failed: '+r.status);}return r.json();}
+const err=(e:unknown)=>e instanceof Error?e.message:String(e);
+const nav=[{name:'Home',icon:Home},{name:'Assistant',icon:MessageCircle},{name:'Graph',icon:Network},{name:'Documents',icon:FileText},{name:'Timeline',icon:CalendarDays},{name:'Compare',icon:BarChart3}] as const;
+type Page=typeof nav[number]['name'];type Mode='vector'|'graph'|'hybrid'|'adaptive';
+const modes=[['adaptive','Adaptive RAG'],['hybrid','Hybrid GraphRAG'],['vector','Traditional RAG'],['graph','Graph-only RAG']] as const;
+const label=(m:Mode)=>modes.find(x=>x[0]===m)?.[1]||m;
+type Turn={question:string;data:AnswerResponse;ms:number;mode:Mode};type Trial={mode:Mode;ms:number;data?:AnswerResponse;error?:string};
+async function ask(question:string,mode:Mode):Promise<Turn>{const t=performance.now();const data=await api<AnswerResponse>('/query/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,mode,top_k:5,hops:2})});return {question,data,mode,ms:performance.now()-t};}
+function Graph({data}:{data:Subgraph|null}){
+ const [mode,setMode]=useState('2D'),[search,setSearch]=useState(''),[selected,setSelected]=useState('');
+ const all=data?.nodes||[];const nodes=all.filter(n=>n.name.toLowerCase().includes(search.toLowerCase())).slice(0,80);const names=new Set(nodes.map(n=>n.name));const links=(data?.relationships||[]).filter(r=>names.has(r.source||r.subject?.name)&&names.has(r.target||r.object?.name));
+ const degree=(name:string)=>links.filter(r=>(r.source||r.subject?.name)===name||(r.target||r.object?.name)===name).length;
+ const order=[...nodes].sort((a,b)=>degree(b.name)-degree(a.name));const pos=new Map(order.map((n,i)=>{const angle=2*Math.PI*(i-1)/Math.max(1,order.length-1)-Math.PI/2;return [n.name,i===0?{x:250,y:175}:{x:250+185*Math.cos(angle),y:175+125*Math.sin(angle)}];}));
+ const active=nodes.find(n=>n.name===selected);
+ return <section className="panel graph"><div className="panel-title"><h2><Network size={21}/> Knowledge Graph</h2><div className="seg">{['2D','3D'].map(m=><button key={m} onClick={()=>setMode(m)} className={mode===m?'active':''}>{m}</button>)}</div></div><input className="search" aria-label="Search entities" placeholder="Search entities…" value={search} onChange={e=>setSearch(e.target.value)}/><div className="canvas">{!nodes.length?<div className="empty"><Network size={35}/><strong>No graph available yet</strong><span>Ask a question or select a processed document.</span></div>:mode==='3D'?<GraphVisualizer subgraph={{nodes,relationships:links,paths:[]}}/>:<svg viewBox="0 0 500 350" role="img" aria-label="Knowledge graph">
+ {links.map((r,i)=>{const a=pos.get(r.source||r.subject?.name),b=pos.get(r.target||r.object?.name);return a&&b?<g key={i}><title>{r.type||r.predicate}</title><line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#8b95f0" strokeWidth="1.4" opacity=".7"/>{links.length<12&&<text className="edge-label" x={(a.x+b.x)/2} y={(a.y+b.y)/2-5} textAnchor="middle">{String(r.type||r.predicate||'').slice(0,18)}</text>}</g>:null;})}
+ {order.map((n,i)=>{const p=pos.get(n.name)!;const rad=i===0?25:12;const color=i===0?'#5945df':'#14b6d0';return <g role="button" tabIndex={0} key={n.name} onClick={()=>setSelected(n.name)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelected(n.name);}}}><title>{n.name}</title><circle cx={p.x} cy={p.y} r={rad+8} fill={color} opacity={selected===n.name ? .25 : .1}/><circle cx={p.x} cy={p.y} r={rad} fill={color} stroke="white" strokeWidth="2"/>{(nodes.length<22||selected===n.name)&&<text className="node-label" x={p.x} y={p.y+rad+15} textAnchor="middle">{n.name.slice(0,24)}</text>}</g>;})}</svg>}</div><small>{nodes.length}/{all.length} entities · {links.length} relationships{all.length>80?' · preview capped at 80':''}</small>{active&&<div className="entity"><strong>{active.name} · {active.type}</strong><p>{active.description||'No description available.'}</p>{degree(active.name)} visible connections</div>}</section>;
 }
-
+function App(){
+ const [page,setPage]=useState<Page>('Assistant'),[dark,setDark]=useState(()=>localStorage.getItem('graphrag-theme')==='dark'),[menu,setMenu]=useState(false);
+ const [docs,setDocs]=useState<Document[]|null>(null),[docError,setDocError]=useState(''),[uploading,setUploading]=useState(false),[uploadError,setUploadError]=useState('');
+ const [question,setQuestion]=useState(''),[mode,setMode]=useState<Mode>('adaptive'),[turns,setTurns]=useState<Turn[]>([]),[busy,setBusy]=useState(false),[queryError,setQueryError]=useState('');
+ const [docId,setDocId]=useState(''),[docGraph,setDocGraph]=useState<Subgraph|null>(null),[graphError,setGraphError]=useState(''),[graphBusy,setGraphBusy]=useState(false);
+ const [compareQ,setCompareQ]=useState(''),[trials,setTrials]=useState<Trial[]>([]),[comparing,setComparing]=useState(false),[cutoff,setCutoff]=useState('');
+ const file=useRef<HTMLInputElement>(null);const last=turns.at(-1);const list=docs||[];const complete=list.filter(d=>d.status==='completed');
+ const refresh=useCallback(async()=>{try{setDocs(await api<Document[]>('/documents/'));setDocError('');}catch(e){setDocError(err(e));}},[]);
+ useEffect(()=>{void refresh();const t=setInterval(()=>void refresh(),5000);return()=>clearInterval(t);},[refresh]);
+ useEffect(()=>{localStorage.setItem('graphrag-theme',dark?'dark':'light');},[dark]);
+ useEffect(()=>{setDocGraph(null);setGraphError('');if(!docId){setGraphBusy(false);return;}let live=true;setGraphBusy(true);api<Subgraph>('/documents/'+encodeURIComponent(docId)+'/graph').then(d=>{if(live)setDocGraph(d);}).catch(e=>{if(live)setGraphError(err(e));}).finally(()=>{if(live)setGraphBusy(false);});return()=>{live=false;};},[docId]);
+ const go=(p:Page)=>{setPage(p);setMenu(false);};
+ async function upload(f?:File){if(!f||uploading)return;setUploading(true);setUploadError('');try{const form=new FormData();form.append('file',f);await api('/documents/upload',{method:'POST',body:form});await refresh();}catch(e){setUploadError(err(e));}finally{setUploading(false);}}
+ async function submit(e:FormEvent){e.preventDefault();if(busy||!question.trim())return;setBusy(true);setQueryError('');try{const t=await ask(question.trim(),mode);setTurns(v=>[...v,t]);setQuestion('');}catch(e){setQueryError(err(e));}finally{setBusy(false);}}
+ async function compare(e:FormEvent){e.preventDefault();if(comparing||!compareQ.trim())return;setComparing(true);setTrials([]);try{for(const m of ['vector','graph','hybrid'] as Mode[]){const t=performance.now();try{const r=await ask(compareQ.trim(),m);setTrials(v=>[...v,{mode:m,ms:r.ms,data:r.data}]);}catch(e){setTrials(v=>[...v,{mode:m,ms:performance.now()-t,error:err(e)}]);}}}finally{setComparing(false);}}
+ const counts=[{name:'Documents',value:list.length,icon:FileText},{name:'Entity mentions',value:complete.reduce((n,d)=>n+(d.entity_count||0),0),icon:Layers},{name:'Extracted relationships',value:complete.reduce((n,d)=>n+(d.relationship_count||0),0),icon:Network}];
+ const count=(n:number)=>docs&&!docError?n.toLocaleString():'—';
+ const viewDoc=(id:string)=>{setDocId(id);go('Graph');};
+ const headings:Record<Page,[string,string]>={Home:['Your knowledge workspace','Explore documents and their connections.'],Assistant:['Explore your knowledge.','Ask questions across your documents.'],Graph:['Knowledge Graph','Explore connected entities and relationships.'],Documents:['Your documents','Upload and manage your PDF sources.'],Timeline:['Knowledge timeline','Explore recorded document ingestion history.'],Compare:['Compare retrieval methods','Run the same question through three retrieval methods.']};
+ const docRows=(rows:Document[])=>rows.length?rows.map(d=><div key={d.document_id} className="doc-row"><FileText size={22}/><span>{d.filename}<small>{new Date(d.uploaded_at).toLocaleString()} · {d.chunk_count||0} chunks</small></span><span className={'chip '+d.status}>{d.status}</span>{d.status==='completed'&&<button className="text-button" onClick={()=>viewDoc(d.document_id)}>Graph <ArrowRight size={15}/></button>}</div>):<p className="muted">No documents to display.</p>;
+ return <div className={'workspace'+(dark?' dark':'')}><input hidden type="file" accept=".pdf,application/pdf" ref={file} onChange={e=>{void upload(e.target.files?.[0]);e.target.value='';}}/>{menu&&<button className="overlay" aria-label="Close menu" onClick={()=>setMenu(false)}/>}<aside className={'sidebar'+(menu?' open':'')}><button className="brand" onClick={()=>go('Home')}><Network size={38}/><span><strong>Graph<b>RAG</b></strong><small>Knowledge Workspace</small></span></button><nav>{nav.map(({name,icon:Icon})=><button key={name} className={page===name?'selected':''} aria-current={page===name?'page':undefined} onClick={()=>go(name)}><Icon size={20}/>{name}</button>)}</nav><section className="kb"><strong><Layers size={19}/> Knowledge Base <i className={docError||!docs?'offline':''}/></strong>{counts.map(({name,value,icon:Icon})=><span key={name}><Icon size={16}/>{count(value)} {name.toLowerCase()}</span>)}<small>Extraction totals across completed documents.</small></section></aside><main><div className="topbar"><button className="icon mobile" aria-label="Menu" onClick={()=>setMenu(true)}><Menu size={20}/></button><small>Workspace / {page}</small><button className="icon" aria-label="Toggle theme" onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button></div><header><h1>{page==='Assistant'?<>Explore your <em>knowledge.</em></>:headings[page][0]}</h1><p>{headings[page][1]}</p></header>{(docError||uploadError)&&<div className="error"><AlertCircle size={18}/>{uploadError||docError}<button className="text-button" onClick={()=>{setUploadError('');void refresh();}}>Retry refresh</button></div>}
+ {page==='Home'&&<><div className="cards">{counts.map(({name,value,icon:Icon})=><section className="panel padded stat" key={name}><Icon size={25}/><p>{name}</p><strong>{count(value)}</strong></section>)}</div><div className="actions"><button className="primary" onClick={()=>go('Assistant')}>Open assistant <ArrowRight size={18}/></button><button className="primary" disabled={uploading} onClick={()=>file.current?.click()}>Upload PDF</button></div><section className="panel padded"><h2>Recent documents</h2>{docRows(list.slice(0,5))}</section></>}
+ {page==='Assistant'&&<div className="assistant"><div className="split"><div className="chat">{!turns.length&&!busy&&<div className="welcome"><Network size={38}/><h2>What would you like to discover?</h2><p>Upload a document and ask how its concepts connect.</p><button className="text-button" onClick={()=>setQuestion('How are the main concepts related?')}>How are the main concepts related? <ArrowRight size={16}/></button></div>}{turns.map((t,i)=><div className="turn" key={i}><div className="message"><span className="avatar"><User size={20}/></span><div className="question">{t.question}</div></div><div className="message"><span className="avatar bot"><Network size={20}/></span><div className="panel answer"><p>{t.data.answer}</p><div className="chips"><details><summary><FileText size={16}/> Sources ({t.data.sources.length})</summary>{t.data.sources.map(s=><div className="evidence" key={s.source_id}><strong>{s.source_id} · {s.document_name||s.document_id}{s.page_start?' · p. '+s.page_start:''}</strong><p>{s.text}</p></div>)}</details><details><summary><Layers size={16}/> Evidence ({t.data.claims.length})</summary>{t.data.claims.map((c,j)=><div key={j} className="evidence">{c.text}<small>{c.evidence_ids.join(', ')}</small></div>)}</details><details><summary><Network size={16}/> Graph ({t.data.evidence_paths.length})</summary>{t.data.evidence_paths.map(p=><div className="evidence" key={p.path_id}>{p.path_id}: {p.path.nodes.map(n=>n.name).join(' → ')}</div>)}</details></div><small>{label(t.mode)} · {(t.ms/1000).toFixed(2)}s</small></div></div></div>)}{busy&&<p className="loading"><Loader2 className="spin" size={20}/> Retrieving knowledge…</p>}{queryError&&<div className="error">{queryError}</div>}</div><Graph data={last?.data.subgraph||null}/></div><form className="panel composer" onSubmit={submit}><textarea placeholder="Ask a question…" aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/><div className="actions"><button type="button" className="icon" aria-label="Attach PDF" disabled={uploading} onClick={()=>file.current?.click()}><Paperclip size={19}/></button><select aria-label="Retrieval mode" value={mode} onChange={e=>setMode(e.target.value as Mode)}>{modes.map(([m,l])=><option key={m} value={m}>{l}</option>)}</select><span className="spacer"/>{turns.length>0&&<button className="text-button" type="button" disabled={busy} onClick={()=>setTurns([])}>New chat</button>}<button className="primary send" aria-label="Send" disabled={busy||!question.trim()}><Send size={21}/></button></div></form><small className="fine">Questions are processed independently; answers depend on available evidence.</small></div>}
+ {page==='Graph'&&<><div className="actions"><select aria-label="Graph source" value={docId} onChange={e=>setDocId(e.target.value)}><option value="">Latest answer graph</option>{complete.map(d=><option key={d.document_id} value={d.document_id}>{d.filename}</option>)}</select></div>{graphBusy&&<p className="loading">Loading document graph…</p>}{graphError&&<div className="error">{graphError}</div>}<Graph key={docId} data={docId?docGraph:last?.data.subgraph||null}/></>}
+ {page==='Documents'&&<><section className="panel drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void upload(e.dataTransfer.files[0]);}}><Upload size={32}/><h2>Drop a PDF here</h2><p>Extract entities, relationships and searchable text.</p><button className="primary" disabled={uploading} onClick={()=>file.current?.click()}>{uploading?'Uploading…':'Choose PDF'}</button></section><section className="panel padded"><div className="panel-title"><h2>Document library</h2><button className="icon" aria-label="Refresh" onClick={()=>void refresh()}><RefreshCw size={18}/></button></div>{docRows(list)}</section></>}
+ {page==='Timeline'&&<section className="panel padded"><div className="panel-title"><h2>Ingestion history</h2><input aria-label="Show uploads through date" type="date" value={cutoff} onChange={e=>setCutoff(e.target.value)}/></div><p className="muted">Recorded upload dates, not historical validity of facts.</p>{docRows(list.filter(d=>!cutoff||d.uploaded_at.slice(0,10)<=cutoff).sort((a,b)=>b.uploaded_at.localeCompare(a.uploaded_at)))}</section>}
+ {page==='Compare'&&<><form className="panel padded actions" onSubmit={compare}><input className="search grow" aria-label="Comparison question" placeholder="Ask the same question across methods…" value={compareQ} onChange={e=>setCompareQ(e.target.value)}/><button className="primary" disabled={comparing||!compareQ.trim()}>{comparing?'Running…':'Run comparison'}</button></form><div className="cards">{trials.map(t=><section className="panel padded" key={t.mode}><h2>{label(t.mode)}</h2><p className="muted">{(t.ms/1000).toFixed(2)}s response time</p>{t.error?<div className="error">{t.error}</div>:t.data&&<><p>{t.data.sources.length} cited sources · {t.data.evidence_paths.length} cited paths</p><p className="result">{t.data.answer}</p></>}</section>)}</div><small className="fine">Measured response times and real outputs. Accuracy requires labeled evaluation data.</small></>}
+ </main></div>;
+}
 export default App;

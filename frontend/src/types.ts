@@ -41,7 +41,8 @@ export interface Relationship {
 export interface GraphPath {
   nodes: Node[];
   relationships: Relationship[];
-  path_length: number;
+  path_length?: number;
+  hops?: number;
 }
 
 export interface EvidencePath {

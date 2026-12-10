@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
+import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import ForceGraph3D from 'react-force-graph-3d';
 import SpriteText from 'three-spritetext';
 import * as THREE from 'three';
-import { Maximize2, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import type { Subgraph } from '../types';
 
 interface GraphVisualizerProps {
@@ -22,7 +22,6 @@ export default function GraphVisualizer({ subgraph }: GraphVisualizerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<any>(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
-  const [isAutoRotate, setIsAutoRotate] = useState(false);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -64,9 +63,9 @@ export default function GraphVisualizer({ subgraph }: GraphVisualizerProps) {
 
     const links = subgraph.relationships
       .map(r => {
-        const sourceName = r.source || (r.subject && r.subject.name);
-        const targetName = r.target || (r.object && r.object.name);
-        const typeName = r.type || r.predicate;
+        const sourceName = r.source || r.subject?.name || '';
+        const targetName = r.target || r.object?.name || '';
+        const typeName = r.type || r.predicate || 'RELATED_TO';
         
         const sourceId = nameToId.get(sourceName);
         const targetId = nameToId.get(targetName);
@@ -77,14 +76,13 @@ export default function GraphVisualizer({ subgraph }: GraphVisualizerProps) {
           label: typeName
         };
       })
-      .filter(l => l.source && l.target); 
+      .filter((l): l is { source: string; target: string; label: string } => Boolean(l.source && l.target)); 
 
     return { nodes, links };
   }, [subgraph]);
 
   const [highlightNodes, setHighlightNodes] = useState(new Set());
   const [highlightLinks, setHighlightLinks] = useState(new Set());
-  const [hoverNode, setHoverNode] = useState(null);
 
   const handleNodeHover = useCallback((node: any) => {
     highlightNodes.clear();
@@ -102,7 +100,6 @@ export default function GraphVisualizer({ subgraph }: GraphVisualizerProps) {
       });
     }
 
-    setHoverNode(node || null);
     setHighlightNodes(new Set(highlightNodes));
     setHighlightLinks(new Set(highlightLinks));
   }, [graphData]);
@@ -246,9 +243,7 @@ export default function GraphVisualizer({ subgraph }: GraphVisualizerProps) {
             return sprite;
           }}
           linkPositionUpdate={(sprite: any, { start, end }) => {
-            const middlePos = Object.assign(...['x', 'y', 'z'].map(c => ({
-              [c]: start[c] + (end[c] - start[c]) / 2
-            })));
+            const middlePos = {x:(start.x+end.x)/2,y:(start.y+end.y)/2,z:(start.z+end.z)/2};
             Object.assign(sprite.position, middlePos);
           }}
         />

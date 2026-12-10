@@ -1,4 +1,3 @@
-import React from 'react';
 import { Bot, CheckCircle2 } from 'lucide-react';
 import type { Claim } from '../types';
 
