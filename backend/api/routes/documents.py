@@ -162,6 +162,9 @@ async def get_document_graph(document_id: str, settings: Settings = Depends(get_
             
         subgraph = neo4j_repo.get_document_subgraph(document_id)
         return subgraph
+    except HTTPException:
+        # Preserve intentional API errors (for example, a missing document).
+        raise
     except Exception as e:
         import traceback
         traceback.print_exc()
