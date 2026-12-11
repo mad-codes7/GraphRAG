@@ -23,6 +23,9 @@ class DocumentMetadata(BaseModel):
     uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     page_count: int = 0
     chunk_count: int = 0
+    processed_chunks: int = 0
+    reused_chunks: int = 0
+    source_url: str | None = None
     entity_count: int = 0
     relationship_count: int = 0
     error_message: str | None = None

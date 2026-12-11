@@ -6,19 +6,26 @@ Defines the core data structures for Hybrid Retrieval.
 
 from __future__ import annotations
 
-from typing import Any, Optional, Literal
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from backend.models.triplet import Entity, Triplet
 
 
+class ChatMessage(BaseModel):
+    """A single turn in conversation history."""
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class RetrievalQuery(BaseModel):
     """The incoming query request."""
     question: str
-    mode: Literal['vector', 'graph', 'hybrid', 'adaptive'] | None = None
-    top_k: Optional[int] = Field(default=None, ge=1)
+    top_k: Optional[int] = Field(default=None, ge=1, le=50)
     hops: Optional[int] = Field(default=None, ge=1, le=5)
+    document_ids: Optional[list[str]] = Field(default=None)
+    chat_history: list[ChatMessage] = Field(default_factory=list)
 
 
 class RetrievalChunk(BaseModel):
@@ -51,6 +58,7 @@ class Subgraph(BaseModel):
     nodes: list[Entity] = Field(default_factory=list)
     relationships: list[Triplet] = Field(default_factory=list)
     paths: list[GraphPath] = Field(default_factory=list)
+    document_names: dict[str, str] = Field(default_factory=dict)
 
 
 class RetrievalTrace(BaseModel):

@@ -1,41 +1,47 @@
-import { Bot, CheckCircle2 } from 'lucide-react';
 import type { Claim } from '../types';
 
 interface AnswerCardProps {
   answer: string;
   claims: Claim[];
+  darkMode?: boolean;
+  onCitationClick?: (eid: string) => void;
 }
 
-export default function AnswerCard({ answer, claims }: AnswerCardProps) {
+export default function AnswerCard({ answer, claims, darkMode = false, onCitationClick }: AnswerCardProps) {
+  const uniqueCitations = Array.from(
+    new Set((claims || []).flatMap(c => c.evidence_ids || []))
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center space-x-3 text-blue-600 border-b border-slate-100 pb-4">
-        <Bot size={28} />
-        <h2 className="text-xl font-bold text-slate-800">Generated Answer</h2>
-      </div>
-      
-      <div className="prose prose-slate max-w-none text-slate-700 leading-relaxed text-lg">
+    <div className="space-y-2.5">
+      <div
+        className={`text-[15px] leading-7 whitespace-pre-wrap ${
+          darkMode ? 'text-neutral-100' : 'text-slate-800'
+        }`}
+      >
         {answer}
       </div>
-      
-      {claims && claims.length > 0 && (
-        <div className="mt-8 pt-6 border-t border-slate-100">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500 mb-4">Supported Claims</h3>
-          <ul className="space-y-3">
-            {claims.map((claim, idx) => (
-              <li key={idx} className="flex items-start space-x-3 bg-slate-50 p-3 rounded-lg">
-                <CheckCircle2 className="text-green-500 mt-0.5 flex-shrink-0" size={18} />
-                <span className="text-slate-700 font-medium">{claim.text}</span>
-                <span className="flex gap-1 ml-auto">
-                  {claim.evidence_ids.map(eid => (
-                    <span key={eid} className="px-2 py-0.5 bg-blue-100 text-blue-700 text-xs font-bold rounded">
-                      {eid}
-                    </span>
-                  ))}
-                </span>
-              </li>
-            ))}
-          </ul>
+
+      {uniqueCitations.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className={`text-xs ${darkMode ? 'text-neutral-400' : 'text-slate-500'}`}>
+            Citations:
+          </span>
+          {uniqueCitations.map(eid => (
+            <button
+              key={eid}
+              type="button"
+              onClick={() => onCitationClick?.(eid)}
+              title={eid.startsWith('S') ? 'Open document at cited page' : 'View path in Evidence panel'}
+              className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
+                darkMode
+                  ? 'bg-white/10 text-neutral-200 border-white/10 hover:bg-white/20'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              {eid}
+            </button>
+          ))}
         </div>
       )}
     </div>

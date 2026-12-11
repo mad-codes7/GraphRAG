@@ -49,7 +49,11 @@ class ContextBuilder:
                 path_id = f"P{i + 1}"
                 path_map[path_id] = EvidencePath(
                     path_id=path_id,
-                    path=path
+                    path=path,
+                    source_ids=list(dict.fromkeys(source.source_id for source in source_map.values()
+                        if any(rel.get("source_chunk_id") == source.chunk_id for rel in path.relationships))),
+                    explanation=f"{len(path.relationships)} relationship hop(s), traced to original source chunks. "
+                                f"Retrieval relevance score: {path.score or 0:.2f} (not a probability).",
                 )
                 
                 # Format path nicely: Node -[REL]-> Node

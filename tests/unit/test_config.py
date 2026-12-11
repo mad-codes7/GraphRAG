@@ -13,6 +13,7 @@ class TestSettings:
     def test_default_settings_are_valid(self) -> None:
         """Settings with all defaults should not raise."""
         settings = Settings(
+            _env_file=None,
             llm_api_key="test",
             embedding_api_key="test",
             neo4j_password="test",

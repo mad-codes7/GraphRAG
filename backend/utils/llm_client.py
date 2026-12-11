@@ -168,9 +168,10 @@ class LLMClient:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
-        
-        if json_mode:
-            payload["response_format"] = {"type": "json_object"}
+
+        # NOTE: Groq's qwen/llama models do NOT support response_format=json_object.
+        # Sending it causes WinError 10054 (connection forcibly closed by server).
+        # JSON is extracted from the raw text via _parse_json() instead.
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -184,6 +185,27 @@ class LLMClient:
                 headers=headers,
                 timeout=60.0
             )
+
+            # Handle 429 rate limit: wait and retry once
+            if response.status_code == 429:
+                import re as _re, time as _time
+                wait = 15.0  # default wait
+                try:
+                    detail = response.json().get("error", {}).get("message", "")
+                    m = _re.search(r"try again in ([\d.]+)s", detail)
+                    if m:
+                        wait = float(m.group(1)) + 1.0
+                except Exception:
+                    pass
+                logger.warning("Groq rate limit hit — waiting %.1fs then retrying", wait)
+                _time.sleep(wait)
+                response = httpx.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    json=payload,
+                    headers=headers,
+                    timeout=60.0
+                )
+
             response.raise_for_status()
             data = response.json()
             text = data["choices"][0]["message"]["content"] or ""

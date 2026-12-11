@@ -41,6 +41,10 @@ coverage.xml
 
 # === ChromaDB local persistence ===
 chroma_data/
+/data/revisions.sqlite3*
+/data/extraction_cache/
+/data/uploads/
+/tmp/
 
 # === Neo4j local data ===
 neo4j_data/

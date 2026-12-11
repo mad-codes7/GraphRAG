@@ -21,25 +21,18 @@ router = APIRouter(prefix="/query", tags=["Retrieval"])
 
 
 def get_chroma_repo(settings: Settings = Depends(get_settings)) -> ChromaRepository:
-    client = ChromaClient(settings)
-    return ChromaRepository(client)
+    from backend.runtime import shared_chroma
+    return shared_chroma(settings.model_dump_json())
 
 
 def get_neo4j_repo(settings: Settings = Depends(get_settings)) -> Neo4jRepository:
-    client = Neo4jClient(settings)
-    # The client connects automatically when a session is requested.
-    return Neo4jRepository(client)
+    from backend.runtime import shared_neo4j
+    return shared_neo4j(settings.model_dump_json())
 
 
 def get_entity_extractor(settings: Settings = Depends(get_settings)) -> BaseEntityExtractor:
-    llm = LLMClient(
-        provider=settings.llm_provider,
-        model=settings.llm_model,
-        api_key=settings.llm_api_key,
-        temperature=settings.llm_temperature,
-        max_tokens=settings.llm_max_tokens,
-    )
-    return LLMEntityExtractor(llm)
+    from backend.runtime import shared_extractor
+    return shared_extractor(settings.model_dump_json())
 
 
 def get_hybrid_retriever(
